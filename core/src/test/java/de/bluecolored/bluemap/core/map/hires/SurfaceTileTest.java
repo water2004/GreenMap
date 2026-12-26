@@ -87,7 +87,7 @@ class SurfaceTileTest {
         tile.capture(0, -1, 0, GRASS, sign());
         byte[] empty = encode(tile);
         assertFalse(new String(empty, StandardCharsets.UTF_8).contains("minecraft"));
-        assertEquals(22, empty.length);
+        assertEquals(23, empty.length);
         SurfaceTile ambient = new SurfaceTile(model, 0, 0, true);
         triangle(ambient, 1, 0, 0);
         ambient.capture(0, -1, 0, GRASS, null);

@@ -63,8 +63,6 @@ class Reader {
     }
 
     value() {
-        const n = this.view.getUint8(this.pos++);
-        if (n !== 255) return (n - 64) / 16;
         const f = this.view.getFloat32(this.pos);
         this.pos += 4;
         check(Number.isFinite(f));
@@ -229,12 +227,17 @@ export function decodeSurfaceTile(buffer, offset = 0) {
     for (let n = input.uint(total); n > 0; n--) {
         const flags = input.uint(0x7fffffff);
         const id = flags >>> 1;
-        const pattern = patterns[input.uint(patterns.length - 1)];
         if (!materials.has(id)) materials.set(id, {id, count: 0, cursor: 0});
-        const rgb = input.bytes(3);
-        const values = new Float32Array(15);
-        for (let j = 0; j < 15; j++) values[j] = input.value();
-        templates.push({pattern, material: materials.get(id), random: flags & 1, values, rgb});
+        templates.push({material: materials.get(id), random: flags & 1, values: new Float32Array(15)});
+    }
+    for (const template of templates) template.pattern = patterns[input.uint(patterns.length - 1)];
+    for (const template of templates) template.rgb = input.bytes(3);
+    const valueCount = input.uint(templates.length * 15);
+    check(valueCount * 4 <= input.view.byteLength - input.pos);
+    const values = new Float32Array(valueCount);
+    for (let i = 0; i < valueCount; i++) values[i] = input.value();
+    for (let i = 0; i < 15; i++) {
+        for (const template of templates) template.values[i] = values[input.uint(valueCount - 1)];
     }
     let budget = total;
     const readIds = (count, mode = 0) => {

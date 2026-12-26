@@ -43,7 +43,7 @@ import java.util.zip.InflaterInputStream;
 public interface Compression extends Keyed {
 
     Compression NONE = new NoCompression(Key.bluemap("none"), "none", "");
-    Compression GZIP = new BufferedCompression(Key.bluemap("gzip"), "gzip", ".gz", GZIPOutputStream::new, GZIPInputStream::new);
+    Compression GZIP = new BufferedCompression(Key.bluemap("gzip"), "gzip", ".gz", out -> new GZIPOutputStream(out, true), GZIPInputStream::new);
     Compression DEFLATE = new BufferedCompression(Key.bluemap("deflate"), "deflate", ".deflate", DeflaterOutputStream::new, InflaterInputStream::new);
     Compression ZSTD = new BufferedCompression(Key.bluemap("zstd"), "zstd", ".zst", ZstdOutputStream::new, ZstdInputStream::new);
     Compression LZ4 = new BufferedCompression(Key.bluemap("lz4"), "lz4", ".lz4", LZ4BlockOutputStream::new, LZ4BlockInputStream::new);
