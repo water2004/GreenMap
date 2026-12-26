@@ -15,7 +15,9 @@ pluginManagement {
 
 rootProject.name = "bluemap"
 
-includeBuild("api")
+// Compile the same API sources for Java 21. The API's standalone build targets Java 25.
+include(":bluemap-api")
+project(":bluemap-api").projectDir = file("gradle/bluemap-api")
 
 include(":core")
 include(":common")

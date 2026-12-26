@@ -1,3 +1,5 @@
+import net.fabricmc.loom.task.RemapJarTask
+
 plugins {
     bluemap.implementation
     bluemap.modrinth
@@ -6,12 +8,12 @@ plugins {
 }
 
 val supportedMinecraftVersions = listOf(
-    "26.4"
+    "1.21.1"
 )
 
-val minecraftVersion = "26.4"
-val fabricLoaderVersion = "0.20.1"
-val fabricApiVersion = "0.169.2+26.4"
+val minecraftVersion = "1.21.1"
+val fabricLoaderVersion = "0.17.2"
+val fabricApiVersion = "0.116.7+1.21.1"
 
 val shadowInclude: Configuration = configurations.create("shadowInclude")
 configurations.api.get().extendsFrom(shadowInclude)
@@ -23,8 +25,10 @@ dependencies {
     }
 
     minecraft ("com.mojang:minecraft:${minecraftVersion}")
-    implementation ("net.fabricmc:fabric-loader:${fabricLoaderVersion}")
-    implementation ("net.fabricmc.fabric-api:fabric-api:${fabricApiVersion}")
+    mappings ("net.fabricmc:yarn:1.21.1+build.3:v2")
+    modImplementation ("net.fabricmc:fabric-loader:${fabricLoaderVersion}")
+    modCompileOnly (libs.fabric.permissions) { isTransitive = false }
+    modImplementation ("net.fabricmc.fabric-api:fabric-api:${fabricApiVersion}")
 
     shadowInclude ( libs.bluecommands.brigadier ) {
         exclude ( group = "com.mojang", module = "brigadier" )
@@ -40,6 +44,7 @@ dependencies {
 }
 
 tasks.shadowJar {
+    exclude("META-INF/services/net.kyori.adventure*", "META-INF/services/org.spongepowered.configurate*")
     configurations = listOf(shadowInclude)
 
     // exclude jarInJar
@@ -87,27 +92,17 @@ tasks.withType(ProcessResources::class).configureEach {
     )) { expand(replacements) }
 }
 
-val mergeShadowAndJarJar = tasks.register<Jar>("mergeShadowAndJarJar") {
-    dependsOn( tasks.shadowJar, tasks.jar )
-    from (
-        zipTree( tasks.shadowJar.map { it.outputs.files.singleFile } ).matching {
-            exclude("fabric.mod.json")
-        },
-        zipTree( tasks.jar.map { it.outputs.files.singleFile } ).matching {
-            include("META-INF/jars/**")
-            include("fabric.mod.json")
-        }
-    ).exclude(
-        // not correctly relocated and not needed -> exclude
-        "META-INF/services/net.kyori.adventure*",
-        "META-INF/services/org.spongepowered.configurate*"
-    )
-    archiveFileName = "${project.name}-${project.version}-merged.jar"
+// Use Loom's configured task so the two include dependencies are nested in the release.
+val remappedShadowJar = tasks.named<RemapJarTask>("remapJar") {
+    dependsOn(tasks.shadowJar)
+    archiveFileName = "${project.name}-${project.version}-shadow-remapped.jar"
+    inputFile = tasks.shadowJar.flatMap { it.archiveFile }
+    addNestedDependencies = true
 }
 
 tasks.getByName<CopyFileTask>("release") {
-    dependsOn(mergeShadowAndJarJar)
-    inputFile = mergeShadowAndJarJar.flatMap { it.archiveFile }
+    dependsOn(remappedShadowJar)
+    inputFile = remappedShadowJar.flatMap { it.archiveFile }
 }
 
 modrinth {

@@ -27,7 +27,8 @@ package de.bluecolored.bluemap.fabric;
 import de.bluecolored.bluemap.common.serverinterface.ServerEventListener;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.ServerPlayerEntity;
+
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.UUID;
@@ -60,17 +61,17 @@ public class FabricEventForwarder {
         this.eventListeners.clear();
     }
 
-    public synchronized void onPlayerJoin(MinecraftServer server, ServerPlayer player) {
+    public synchronized void onPlayerJoin(MinecraftServer server, ServerPlayerEntity player) {
         if (this.mod.getServer() != server) return;
 
-        UUID uuid = player.getUUID();
+        UUID uuid = player.getUuid();
         for (ServerEventListener listener : eventListeners) listener.onPlayerJoin(uuid);
     }
 
-    public synchronized void onPlayerLeave(MinecraftServer server, ServerPlayer player) {
+    public synchronized void onPlayerLeave(MinecraftServer server, ServerPlayerEntity player) {
         if (this.mod.getServer() != server) return;
 
-        UUID uuid = player.getUUID();
+        UUID uuid = player.getUuid();
         for (ServerEventListener listener : eventListeners) listener.onPlayerLeave(uuid);
     }
 

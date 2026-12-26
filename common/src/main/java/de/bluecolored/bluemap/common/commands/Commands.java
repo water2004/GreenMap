@@ -75,8 +75,9 @@ public class Commands {
         builder.setContextResolverForType(World.class, c -> plugin.isLoaded() ? c.getWorld().map(plugin::getWorld).orElse(null) : null);
         builder.setContextResolverForType(Vector3d.class, c -> c.getPosition().orElse(null));
 
-        builder.setPermissionChecker(CommandSource::hasPermission);
-
+        builder.setAnnotationContextPredicate(Permission.class, (permission, commandSource) ->
+                permission == null || commandSource.hasPermission(permission.value())
+        );
         builder.setAnnotationContextPredicate(WithWorld.class, (withWorld, commandSource) ->
                 withWorld == null || plugin.isLoaded() && commandSource.getWorld().map(plugin::getWorld).isPresent()
         );

@@ -25,12 +25,14 @@
 package de.bluecolored.bluemap.fabric;
 
 import com.github.benmanes.caffeine.cache.LoadingCache;
-import de.bluecolored.bluecommands.brigadier.BrigadierAdapter;
 import de.bluecolored.bluecommands.brigadier.BrigadierBridge;
 import de.bluecolored.bluemap.common.commands.BrigadierExecutionHandler;
 import de.bluecolored.bluemap.common.commands.Commands;
 import de.bluecolored.bluemap.common.plugin.Plugin;
-import de.bluecolored.bluemap.common.serverinterface.*;
+import de.bluecolored.bluemap.common.serverinterface.Player;
+import de.bluecolored.bluemap.common.serverinterface.Server;
+import de.bluecolored.bluemap.common.serverinterface.ServerEventListener;
+import de.bluecolored.bluemap.common.serverinterface.ServerWorld;
 import de.bluecolored.bluemap.core.logger.Logger;
 import de.bluecolored.bluemap.core.util.Caches;
 import de.bluecolored.bluemap.core.util.Key;
@@ -41,23 +43,22 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.SharedConstants;
-import net.minecraft.commands.CommandSourceStack;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.core.registries.Registries;
-import net.minecraft.resources.Identifier;
-import net.minecraft.resources.ResourceKey;
+import net.minecraft.block.Block;
+import net.minecraft.registry.Registries;
+import net.minecraft.registry.RegistryKey;
+import net.minecraft.registry.RegistryKeys;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.level.ServerLevel;
-import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.Block;
+import net.minecraft.server.command.ServerCommandSource;
+import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.state.property.Property;
+import net.minecraft.util.Identifier;
+import net.minecraft.world.World;
 import org.apache.logging.log4j.LogManager;
 
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.Function;
 
 public class FabricMod implements ModInitializer, Server {
 
@@ -66,7 +67,7 @@ public class FabricMod implements ModInitializer, Server {
 
     private final FabricEventForwarder eventForwarder;
 
-    private final LoadingCache<ServerLevel, ServerWorld> worlds;
+    private final LoadingCache<net.minecraft.server.world.ServerWorld, ServerWorld> worlds;
 
     private int playerUpdateIndex = 0;
     private final Map<UUID, Player> onlinePlayerMap;
@@ -91,15 +92,12 @@ public class FabricMod implements ModInitializer, Server {
     @Override
     public void onInitialize() {
 
-        Function<CommandSourceStack, CommandSource> contextConverter = (CommandSourceStack fabricSource) -> new FabricCommandSource(this, fabricSource);
-        BrigadierAdapter<CommandSource, CommandSourceStack> adapter = new FabricBrigadierAdapter(contextConverter);
-
         //register commands
-        CommandRegistrationCallback.EVENT.register((dispatcher, _, _) ->
+        CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
                 BrigadierBridge.createCommandNodes(
                         Commands.create(pluginInstance),
                         new BrigadierExecutionHandler(pluginInstance),
-                        adapter
+                        (ServerCommandSource fabricSource) -> new FabricCommandSource(this, fabricSource)
                 ).forEach(dispatcher.getRoot()::addChild)
         );
 
@@ -119,12 +117,12 @@ public class FabricMod implements ModInitializer, Server {
             }, "BlueMap-Plugin-Loading").start();
         });
 
-        ServerLifecycleEvents.SERVER_STOPPING.register((MinecraftServer _) -> {
+        ServerLifecycleEvents.SERVER_STOPPING.register((MinecraftServer server) -> {
             pluginInstance.unload();
             Logger.global.logInfo("BlueMap unloaded!");
         });
 
-        ServerPlayConnectionEvents.JOIN.register((handler, _, server) -> {
+        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
             this.onPlayerJoin(server, handler.getPlayer());
         });
 
@@ -133,11 +131,7 @@ public class FabricMod implements ModInitializer, Server {
         });
 
         ServerTickEvents.END_SERVER_TICK.register((MinecraftServer server) -> {
-            try {
-                if (server == this.serverInstance) this.updateSomePlayers();
-            } catch (RuntimeException e) {
-                Logger.global.logError("Exception trying to update players", e);
-            }
+            if (server == this.serverInstance) this.updateSomePlayers();
         });
 
         this.eventForwarder.init();
@@ -146,7 +140,7 @@ public class FabricMod implements ModInitializer, Server {
 
     @Override
     public String getMinecraftVersion() {
-        return SharedConstants.getCurrentVersion().id();
+        return SharedConstants.getGameVersion().getId();
     }
 
     @Override
@@ -162,7 +156,7 @@ public class FabricMod implements ModInitializer, Server {
     @Override
     public Collection<ServerWorld> getLoadedServerWorlds() {
         Collection<ServerWorld> loadedWorlds = new ArrayList<>(3);
-        for (ServerLevel serverWorld : serverInstance.getAllLevels()) {
+        for (net.minecraft.server.world.ServerWorld serverWorld : serverInstance.getWorlds()) {
             loadedWorlds.add(worlds.get(serverWorld));
         }
         return loadedWorlds;
@@ -174,22 +168,22 @@ public class FabricMod implements ModInitializer, Server {
 
         if (world instanceof String) {
             Identifier identifier = Identifier.tryParse((String) world);
-            if (identifier != null) world = serverInstance.getLevel(ResourceKey.create(Registries.DIMENSION, identifier));
+            if (identifier != null) world = serverInstance.getWorld(RegistryKey.of(RegistryKeys.WORLD, identifier));
         }
 
-        if (world instanceof ResourceKey) {
+        if (world instanceof RegistryKey) {
             try {
-                world = serverInstance.getLevel((ResourceKey<Level>) world);
+                world = serverInstance.getWorld((RegistryKey<World>) world);
             } catch (ClassCastException ignored) {}
         }
 
-        if (world instanceof ServerLevel)
-            return Optional.of(getServerWorld((ServerLevel) world));
+        if (world instanceof net.minecraft.server.world.ServerWorld)
+            return Optional.of(getServerWorld((net.minecraft.server.world.ServerWorld) world));
 
         return Optional.empty();
     }
 
-    public ServerWorld getServerWorld(ServerLevel serverWorld) {
+    public ServerWorld getServerWorld(net.minecraft.server.world.ServerWorld serverWorld) {
         return worlds.get(Objects.requireNonNull(serverWorld));
     }
 
@@ -203,7 +197,7 @@ public class FabricMod implements ModInitializer, Server {
         return Optional.of(Path.of("mods"));
     }
 
-    public void onPlayerJoin(MinecraftServer server, ServerPlayer playerInstance) {
+    public void onPlayerJoin(MinecraftServer server, ServerPlayerEntity playerInstance) {
         if (this.serverInstance != server) return;
 
         FabricPlayer player = new FabricPlayer(playerInstance, this);
@@ -211,10 +205,10 @@ public class FabricMod implements ModInitializer, Server {
         onlinePlayerList.add(player);
     }
 
-    public void onPlayerLeave(MinecraftServer server, ServerPlayer player) {
+    public void onPlayerLeave(MinecraftServer server, ServerPlayerEntity player) {
         if (this.serverInstance != server) return;
 
-        UUID playerUUID = player.getUUID();
+        UUID playerUUID = player.getUuid();
         onlinePlayerMap.remove(playerUUID);
         synchronized (onlinePlayerList) {
             onlinePlayerList.removeIf(p -> p.getUuid().equals(playerUUID));
@@ -237,17 +231,21 @@ public class FabricMod implements ModInitializer, Server {
     @Override
     public Map<Key, BlockState> getDefaultBlockstates() {
         Map<Key, BlockState> blockstates = new HashMap<>();
-        for (Block block : BuiltInRegistries.BLOCK) {
-            Identifier id = BuiltInRegistries.BLOCK.getKey(block);
+        for (Block block : Registries.BLOCK) {
+            Identifier id = Registries.BLOCK.getId(block);
             Key key = new Key(id.getNamespace(), id.getPath());
-
+            var state = block.getDefaultState();
             Map<String, String> properties = new HashMap<>();
-            block.defaultBlockState().getValues().forEach(value ->
-                    properties.put(value.property().getName(), value.valueName()));
-
+            for (Property<?> property : state.getProperties()) {
+                properties.put(property.getName(), propertyValue(state, property));
+            }
             blockstates.put(key, new BlockState(key, properties));
         }
         return blockstates;
+    }
+
+    private static <T extends Comparable<T>> String propertyValue(net.minecraft.block.BlockState state, Property<T> property) {
+        return property.name(state.get(property));
     }
 
     /**

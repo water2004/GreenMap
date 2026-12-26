@@ -28,6 +28,7 @@ import org.jetbrains.annotations.NotNull;
 
 import java.util.*;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 public abstract class HttpMethodHandler implements HttpRequestHandler {
 
@@ -35,11 +36,7 @@ public abstract class HttpMethodHandler implements HttpRequestHandler {
     private final String allowHeader;
 
     public HttpMethodHandler(@NotNull StandardHttpMethod allowedMethod, @NotNull StandardHttpMethod @NotNull ... allowedMethods) {
-        List<StandardHttpMethod> allowedMethodList = new ArrayList<>(allowedMethods.length + 1);
-        allowedMethodList.add(allowedMethod);
-        allowedMethodList.addAll(Arrays.asList(allowedMethods));
-
-        this(allowedMethodList);
+        this(Stream.concat(Stream.of(allowedMethod), Arrays.stream(allowedMethods)).toList());
     }
 
     public HttpMethodHandler(@NotNull Collection<@NotNull StandardHttpMethod> allowedMethods) {

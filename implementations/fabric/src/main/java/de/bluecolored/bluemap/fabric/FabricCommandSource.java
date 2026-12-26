@@ -30,22 +30,22 @@ import com.mojang.serialization.JsonOps;
 import de.bluecolored.bluemap.common.commands.TextFormat;
 import de.bluecolored.bluemap.common.serverinterface.CommandSource;
 import de.bluecolored.bluemap.common.serverinterface.ServerWorld;
+import me.lucko.fabric.api.permissions.v0.Permissions;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.gson.GsonComponentSerializer;
-import net.minecraft.commands.CommandSourceStack;
-import net.minecraft.network.chat.ComponentSerialization;
-import net.minecraft.server.permissions.PermissionLevel;
+import net.minecraft.server.command.ServerCommandSource;
+import net.minecraft.text.Text;
+import net.minecraft.text.TextCodecs;
+import net.minecraft.util.math.Vec3d;
 
 import java.util.Optional;
 
 public class FabricCommandSource implements CommandSource {
 
-    public static final PermissionLevel DEFAULT_LEVEL = PermissionLevel.MODERATORS;
-
     private final FabricMod mod;
-    private final CommandSourceStack delegate;
+    private final ServerCommandSource delegate;
 
-    public FabricCommandSource(FabricMod mod, CommandSourceStack delegate) {
+    public FabricCommandSource(FabricMod mod, ServerCommandSource delegate) {
         this.mod = mod;
         this.delegate = delegate;
     }
@@ -56,28 +56,33 @@ public class FabricCommandSource implements CommandSource {
             text = Component.newline().append(text).appendNewline();
 
         JsonElement textJson = GsonComponentSerializer.gson().serializeToTree(text.compact());
-        net.minecraft.network.chat.Component minecraftText = ComponentSerialization.CODEC.parse(JsonOps.INSTANCE, textJson).getOrThrow();
-        delegate.sendSystemMessage(minecraftText);
+        Text minecraftText = TextCodecs.CODEC.parse(JsonOps.INSTANCE, textJson).getOrThrow();
+        delegate.sendMessage(minecraftText);
     }
 
     @Override
     public boolean hasPermission(String permission) {
-        return delegate.checkPermission(FabricBrigadierAdapter.toIdentifier(permission), DEFAULT_LEVEL);
+        try {
+            Class.forName("me.lucko.fabric.api.permissions.v0.Permissions");
+            return Permissions.check(delegate, permission, 1);
+        } catch (ClassNotFoundException ex) {
+            return delegate.hasPermissionLevel(1);
+        }
     }
 
     @Override
     public Optional<Vector3d> getPosition() {
-        if (!delegate.isPlayer() && delegate.getTextName().equals("Server")) return Optional.empty();
+        if (!delegate.isExecutedByPlayer() && delegate.getName().equals("Server")) return Optional.empty();
 
-        return Optional.ofNullable(delegate.getPosition())
-                .map(pos -> new Vector3d(pos.x, pos.y, pos.z));
+        Vec3d pos = delegate.getPosition();
+        return Optional.of(new Vector3d(pos.x, pos.y, pos.z));
     }
 
     @Override
     public Optional<ServerWorld> getWorld() {
-        if (!delegate.isPlayer() && delegate.getTextName().equals("Server")) return Optional.empty();
+        if (!delegate.isExecutedByPlayer() && delegate.getName().equals("Server")) return Optional.empty();
 
-        return Optional.ofNullable(delegate.getLevel())
+        return Optional.of(delegate.getWorld())
                 .map(mod::getServerWorld);
     }
 

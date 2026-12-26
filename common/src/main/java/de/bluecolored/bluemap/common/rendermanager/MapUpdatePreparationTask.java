@@ -140,7 +140,7 @@ public class MapUpdatePreparationTask implements MapRenderTask {
 
         // update all regions in the world-files
         world.listRegions().stream()
-                .peek(_ -> anyRegionFound.set(true))
+                .peek(ignored -> anyRegionFound.set(true))
                 .filter(regionBoundsFilter)
                 .filter(regionRadiusFilter)
                 .forEach(regions::add);
@@ -156,7 +156,7 @@ public class MapUpdatePreparationTask implements MapRenderTask {
         // (they might have been rendered before but deleted now)
         if (map.getMapSettings().isCheckForRemovedRegions()) {
             try {
-                map.getMapRegionState().forEach((x, z, _) -> {
+                map.getMapRegionState().forEach((x, z, ignored) -> {
                     Vector2i region = new Vector2i(x, z);
                     if (regionRadiusFilter.test(region)) regions.add(region);
                 });

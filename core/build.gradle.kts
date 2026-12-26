@@ -3,7 +3,7 @@ plugins {
 }
 
 dependencies {
-    api ( "de.bluecolored:bluemap-api" )
+    api ( project(":bluemap-api") )
 
     api ( libs.aircompressor )
     api ( libs.bluenbt )
