@@ -24,6 +24,7 @@
  */
 package de.bluecolored.bluemap.core.map.hires;
 
+import de.bluecolored.bluemap.core.map.hires.SurfaceModels.Face;
 import de.bluecolored.bluemap.core.world.BlockEntity;
 import de.bluecolored.bluemap.core.world.BlockState;
 import de.bluecolored.bluemap.core.world.block.BlockNeighborhood;
@@ -39,8 +40,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * A tile contains a directory of Minecraft chunk columns and a shared dictionary
- * of local block models. Render one block at a time, reusing the scratch mesh.
+ * A tile stores Minecraft chunk columns and indices into a map-wide model catalogue.
+ * Resolve one block at a time, reusing the scratch mesh. Geometry stays out of the tile.
  * See docs/surface-tiles.md for the GMC v1 format.
  */
 public final class SurfaceTile extends TileModelView {
@@ -51,7 +52,8 @@ public final class SurfaceTile extends TileModelView {
     private final int originX, originZ;
     private final boolean ambient;
     private final Map<BlockState, Integer> states = new LinkedHashMap<>();
-    private final Map<Triangle, Triangle> templates = new LinkedHashMap<>();
+    private final SurfaceModels library;
+    private final Map<Face, Face> templates = new LinkedHashMap<>();
     private final Map<Shape, Integer> shapes = new LinkedHashMap<>();
     private final Map<Long, ChunkData> chunks = new LinkedHashMap<>();
     private final Map<Integer, BlockEntity> entities = new LinkedHashMap<>();
@@ -59,12 +61,15 @@ public final class SurfaceTile extends TileModelView {
     private final Stream heights = new Stream(), models = new Stream(), lights = new Stream();
     private final Stream ao = new Stream(), tints = new Stream();
     private final SurfaceOcclusion shading = new SurfaceOcclusion();
-    private Triangle candidate = new Triangle();
+    private Face candidate = new Face();
+    private int[] modelIds;
+    private int extraId = -1;
     private int triangles, blocks, previousTop, previousY, previousTint = -1;
 
-    public SurfaceTile(ArrayTileModel scratch, int originX, int originZ, boolean ambient) {
+    SurfaceTile(ArrayTileModel scratch, int originX, int originZ, boolean ambient, SurfaceModels library) {
         super(scratch);
         this.scratch = scratch;
+        this.library = library;
         this.originX = originX;
         this.originZ = originZ;
         this.ambient = ambient;
@@ -113,7 +118,7 @@ public final class SurfaceTile extends TileModelView {
             shading.capture(blocks, x - originX, y, z - originZ, occluding);
             blocks++;
 
-            int[] ids = new int[visible];
+            Face[] ids = new Face[visible];
             boolean paired = (visible & 1) == 0;
             int n = 0, first = -1;
             for (int face = start; face < end; face++) {
@@ -174,37 +179,50 @@ public final class SurfaceTile extends TileModelView {
         for (int i = 0; i < 3; i++) ao.write(occlusion(face, i));
     }
 
-    private int template(int face) {
+    private Face template(int face) {
         candidate.pattern = shading.pattern(face);
         candidate.material = scratch.materialIndex[face] << 1 | (randomOffset.get(face) ? 1 : 0);
         System.arraycopy(scratch.position, face * 9, candidate.values, 0, 9);
         System.arraycopy(scratch.uv, face * 6, candidate.values, 9, 6);
         int rgb = 0;
         for (int i = 0; i < 3; i++) rgb = rgb << 8 | ((int) (scratch.color[face * 3 + i] * 255) & 255);
-        Triangle template = templates.putIfAbsent(candidate, candidate);
+        Face template = templates.get(candidate);
         if (template == null) {
-            template = candidate;
-            template.index = templates.size() - 1;
-            template.tint = rgb;
-            candidate = new Triangle();
-        } else if (template.tint != rgb) {
+            candidate.tint = rgb;
+            template = library.intern(candidate);
+            templates.put(template, template);
+            if (template == candidate) candidate = new Face();
+        }
+        if (template.tint != rgb) {
             tints.varInt(triangles - previousTint);
             tints.rgb(rgb);
             previousTint = triangles;
         }
         triangles++;
-        return template.index;
+        return template;
+    }
+
+    void prepare() throws IOException {
+        if (modelIds == null) {
+            modelIds = new int[shapes.size()];
+            int index = 0;
+            for (Shape shape : shapes.keySet()) modelIds[index++] = library.register(shape.ids);
+            // Non-block passes use a separate model in tile-relative space.
+            if (scratch.size() > 0) {
+                checkCapacity(scratch.size());
+                Face[] extras = new Face[scratch.size()];
+                for (int i = 0; i < extras.length; i++) {
+                    extras[i] = template(i);
+                    shade(i);
+                }
+                extraId = library.register(extras);
+            }
+        }
+        library.publish();
     }
 
     public void write(OutputStream stream) throws IOException {
-        // Entities and third-party non-block passes have tile-relative coordinates.
-        checkCapacity(scratch.size());
-        Stream extras = new Stream();
-        extras.varInt(scratch.size());
-        for (int i = 0; i < scratch.size(); i++) {
-            extras.varInt(template(i));
-            shade(i);
-        }
+        if (modelIds == null) prepare();
         Stream header = new Stream();
         DataOutputStream out = new DataOutputStream(header);
         out.writeInt(MAGIC);
@@ -217,33 +235,13 @@ public final class SurfaceTile extends TileModelView {
             header.varInt(name.length);
             header.writeBytes(name);
         }
-        header.finishSection(stream);
-        header.varInt(shading.patterns.size());
-        for (long pattern : shading.patterns.keySet()) out.writeLong(pattern);
-        // A tile repeats the same few UV and position components across many materials.
-        // Keep the original floats once and group like components for the compressor.
-        header.varInt(templates.size());
-        for (Triangle triangle : templates.keySet()) header.varInt(triangle.material);
-        for (Triangle triangle : templates.keySet()) header.varInt(triangle.pattern);
-        for (Triangle triangle : templates.keySet()) header.rgb(triangle.tint);
-        Map<Float, Integer> values = new LinkedHashMap<>();
-        for (Triangle triangle : templates.keySet()) {
-            for (float value : triangle.values) values.computeIfAbsent(value, key -> values.size());
-        }
-        header.varInt(values.size());
-        for (float value : values.keySet()) out.writeFloat(value);
-        for (int i = 0; i < 15; i++) {
-            for (Triangle triangle : templates.keySet()) header.varInt(values.get(triangle.values[i]));
-        }
-        header.finishSection(stream);
         header.varInt(shapes.size());
+        int index = 0;
         for (Shape shape : shapes.keySet()) {
             header.varInt(shape.state);
-            int mode = shape.encoding();
-            header.varInt(shape.ids.length << 2 | mode);
-            for (int i = 0; i < shape.ids.length; i += mode >= 2 ? 2 : 1)
-                header.varInt(mode == 3 ? shape.ids[i] >>> 1 : shape.ids[i]);
+            header.varInt(modelIds[index++] << 1 | (shape.paired ? 1 : 0));
         }
+        header.varInt(extraId + 1);
         header.finishSection(stream);
         header.varInt(chunks.size());
         for (ChunkData chunk : chunks.values()) {
@@ -264,7 +262,6 @@ public final class SurfaceTile extends TileModelView {
         Stream edges = new Stream();
         shading.writeEdges(edges);
         edges.writeTo(stream);
-        extras.writeTo(stream);
         if (edges.size() >= 512) stream.flush();
         lights.finishSection(stream);
         ao.writeTo(stream);
@@ -278,18 +275,7 @@ public final class SurfaceTile extends TileModelView {
         }
     }
 
-    private record Shape(int state, boolean paired, int[] ids) {
-        // Most quad templates arrive in consecutive pairs and need only one index.
-        int encoding() {
-            if (!paired) return 0;
-            int mode = 3;
-            for (int i = 0; i < ids.length; i += 2) {
-                if (ids[i + 1] != ids[i] + 1) return 1;
-                if ((ids[i] & 1) != 0) mode = 2;
-            }
-            return mode;
-        }
-
+    private record Shape(int state, boolean paired, Face[] ids) {
         @Override
         public boolean equals(Object obj) {
             return obj instanceof Shape s && state == s.state && paired == s.paired && Arrays.equals(ids, s.ids);
@@ -298,21 +284,6 @@ public final class SurfaceTile extends TileModelView {
         @Override
         public int hashCode() {
             return 31 * state + Arrays.hashCode(ids);
-        }
-    }
-
-    private static final class Triangle {
-        int material, index, tint, pattern;
-        final float[] values = new float[15];
-
-        @Override
-        public boolean equals(Object obj) {
-            return obj instanceof Triangle t && material == t.material && pattern == t.pattern && Arrays.equals(values, t.values);
-        }
-
-        @Override
-        public int hashCode() {
-            return 31 * (31 * material + pattern) + Arrays.hashCode(values);
         }
     }
 

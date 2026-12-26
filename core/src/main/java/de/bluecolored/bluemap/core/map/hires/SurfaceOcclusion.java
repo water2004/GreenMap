@@ -26,8 +26,6 @@ package de.bluecolored.bluemap.core.map.hires;
 
 import java.util.Arrays;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.Set;
 
 /**
@@ -37,9 +35,8 @@ import java.util.Set;
  */
 final class SurfaceOcclusion {
 
-    final Map<Long, Integer> patterns = new LinkedHashMap<>();
     private final Set<Long> occluders = new HashSet<>();
-    private int[] faces = new int[64];
+    private long[] faces = new long[64];
     private int usedFaces, neighbours;
     private long[] positions = new long[256];
     private int[] indices = new int[256], masks = new int[256];
@@ -47,12 +44,12 @@ final class SurfaceOcclusion {
 
     void record(int face, long samples, int mask) {
         if (face >= faces.length) faces = Arrays.copyOf(faces, face * 2);
-        faces[face] = patterns.computeIfAbsent(samples, k -> patterns.size() + 1);
+        faces[face] = samples;
         usedFaces = Math.max(usedFaces, face + 1);
         neighbours |= mask;
     }
 
-    int pattern(int face) {
+    long pattern(int face) {
         return face < usedFaces ? faces[face] : 0;
     }
 

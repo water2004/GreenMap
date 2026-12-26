@@ -113,7 +113,7 @@ public class BmMap {
 
         this.hiresModelManager = new HiresModelManager(
                 world,
-                storage.hiresTiles(),
+                storage,
                 this.resourcePack,
                 this.textureGallery,
                 settings,
@@ -217,6 +217,7 @@ public class BmMap {
     }
 
     public synchronized void resetTextureGallery() {
+        this.hiresModelManager.resetModels();
         this.textureGallery.clear();
         this.textureGallery.put(this.resourcePack.getTextures());
     }

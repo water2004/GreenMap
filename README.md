@@ -1,6 +1,6 @@
 # GreenMap
 
-GreenMap 是 [BlueMap](https://github.com/BlueMap-Minecraft/BlueMap) 的 Fabric 分支。它保留 BlueMap 的模组 ID、配置目录、命令、标记、远景图和网页交互，近景改用按区块组织的紧凑表面数据。格式和复测步骤见 [GMC v1](docs/surface-tiles.md)。
+GreenMap 是 [BlueMap](https://github.com/BlueMap-Minecraft/BlueMap) 的 Fabric 分支。它保留 BlueMap 的模组 ID、配置目录、命令、标记、远景图和网页交互，近景改用按区块组织的紧凑表面数据。每个方块通过编号引用地图共享模型，区块切片里没有顶点和 UV。格式和复测步骤见 [GMC v1](docs/surface-tiles.md)。
 
 | 分支 | Minecraft | 运行环境 |
 | --- | --- | --- |

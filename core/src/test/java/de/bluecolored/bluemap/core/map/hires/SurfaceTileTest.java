@@ -24,13 +24,17 @@
  */
 package de.bluecolored.bluemap.core.map.hires;
 
+import de.bluecolored.bluemap.core.storage.compression.Compression;
+import de.bluecolored.bluemap.core.storage.file.FileMapStorage;
 import de.bluecolored.bluemap.core.world.BlockEntity;
 import de.bluecolored.bluemap.core.world.BlockState;
 import de.bluecolored.bluemap.core.world.mca.MCAUtil;
 import de.bluecolored.bluemap.core.world.mca.data.LenientBlockEntityArrayDeserializer;
 import de.bluecolored.bluenbt.NBTReader;
 import de.bluecolored.bluenbt.NBTWriter;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -46,10 +50,18 @@ class SurfaceTileTest {
 
     private static final BlockState GRASS = BlockState.fromString("minecraft:grass_block[snowy=false]");
 
+    private SurfaceModels library;
+    @TempDir Path root;
+
+    @BeforeEach
+    void setup() throws IOException {
+        library = new SurfaceModels(new FileMapStorage(root, Compression.GZIP, true));
+    }
+
     @Test
     void surfaceRoundTrip() throws IOException {
         ArrayTileModel model = new ArrayTileModel(4);
-        SurfaceTile tile = new SurfaceTile(model, -30, 2, false);
+        SurfaceTile tile = new SurfaceTile(model, -30, 2, false, library);
         ArrayTileModel expected = new ArrayTileModel(4);
         // An unaligned tile may intersect several Minecraft chunks.
         for (int i = 0; i < 3; i++) {
@@ -75,6 +87,7 @@ class SurfaceTileTest {
         assertFalse(new String(data, StandardCharsets.UTF_8).contains("private"));
         Path target = Path.of("build", "surface-test");
         Files.createDirectories(target);
+        Files.write(target.resolve("tile.gmm"), Files.readAllBytes(root.resolve("assets/greenmap/models/0.gmm")));
         Files.write(target.resolve("tile.gmc"), data);
         Files.write(target.resolve("tile.prbm"), legacy);
     }
@@ -82,13 +95,13 @@ class SurfaceTileTest {
     @Test
     void emptyOrDarkTile() throws IOException {
         ArrayTileModel model = new ArrayTileModel(2);
-        SurfaceTile tile = new SurfaceTile(model, 0, 0, false);
+        SurfaceTile tile = new SurfaceTile(model, 0, 0, false, library);
         triangle(tile, 1, 0, 0);
         tile.capture(0, -1, 0, GRASS, sign());
         byte[] empty = encode(tile);
         assertFalse(new String(empty, StandardCharsets.UTF_8).contains("minecraft"));
-        assertEquals(23, empty.length);
-        SurfaceTile ambient = new SurfaceTile(model, 0, 0, true);
+        assertEquals(20, empty.length);
+        SurfaceTile ambient = new SurfaceTile(model, 0, 0, true, library);
         triangle(ambient, 1, 0, 0);
         ambient.capture(0, -1, 0, GRASS, null);
         assertTrue(encode(ambient).length > empty.length);
@@ -148,9 +161,48 @@ class SurfaceTileTest {
     }
 
     @Test
+    void tilesStoreReferencesWithoutVertexOrUvData() throws IOException {
+        // Changing all the model coordinates in a fresh catalogue leaves the first
+        // block's tile byte-for-byte identical. Only the external model page changes.
+        byte[][] tiles = new byte[2][], pages = new byte[2][];
+        for (int i = 0; i < 2; i++) {
+            var folder = root.resolve("case" + i);
+            var catalogue = new SurfaceModels(new FileMapStorage(folder, Compression.GZIP, true));
+            var tile = new SurfaceTile(new ArrayTileModel(2), 0, 0, false, catalogue);
+            triangle(tile, 1, 15, 0);
+            if (i == 1) {
+                tile.translate(0.25f, 0.1f, 0);
+                tile.getTileModel().setUvs(0, 0.2f, 0, 0.1f, 0.8f, 0.5f, 0.5f);
+            }
+            tile.capture(2, 64, 4, GRASS, null);
+            tiles[i] = encode(tile);
+            pages[i] = Files.readAllBytes(folder.resolve("assets/greenmap/models/0.gmm"));
+        }
+        assertArrayEquals(tiles[0], tiles[1]);
+        assertFalse(java.util.Arrays.equals(pages[0], pages[1]));
+    }
+
+    @Test
+    void catalogueSurvivesRelaunchAndPageBoundaries() throws IOException {
+        for (int i = 0; i <= SurfaceModels.PAGE_SIZE; i++) {
+            var face = new SurfaceModels.Face();
+            face.material = i;
+            assertEquals(i, library.register(new SurfaceModels.Face[]{library.intern(face)}));
+        }
+        library.publish();
+        var second = new SurfaceModels(new FileMapStorage(root, Compression.GZIP, true));
+        for (int i : new int[]{0, 511, 1023, 1024}) {
+            var face = new SurfaceModels.Face();
+            face.material = i;
+            assertEquals(i, second.register(new SurfaceModels.Face[]{second.intern(face)}));
+        }
+        assertTrue(Files.exists(root.resolve("assets/greenmap/models/1.gmm")));
+    }
+
+    @Test
     void compressedTerrainSize() throws IOException {
         ArrayTileModel scratch = new ArrayTileModel(2);
-        SurfaceTile tile = new SurfaceTile(scratch, 2, 2, false);
+        SurfaceTile tile = new SurfaceTile(scratch, 2, 2, false, library);
         ArrayTileModel mesh = new ArrayTileModel(2048);
         TileModelView view = new TileModelView(mesh);
         for (int x = 2; x < 34; x++) {
