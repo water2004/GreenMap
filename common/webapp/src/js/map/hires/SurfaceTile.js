@@ -134,7 +134,65 @@ function readBlocks(input, total, shapes) {
     return {chunks, columns, instances, remaining};
 }
 
-// PRBM uses normalized signed bytes and a single flat normal per triangle.
+// Each model samples the same rotated neighbours for every copy of a quad.
+function readPatterns(input, total) {
+    const patterns = [null];
+    for (let n = input.uint(total); n > 0; n--) {
+        let bits = input.view.getBigUint64(input.pos);
+        input.pos += 8;
+        const offsets = [];
+        for (let i = 0; i < 12; i++, bits >>= 5n) {
+            const id = Number(bits & 31n);
+            check(id <= 27);
+            if (id) offsets.push({bit: id - 1, weight: 1 << (6 - 2 * Math.floor(i / 3))});
+        }
+        check(bits === 0n && offsets.length > 0);
+        patterns.push(offsets);
+    }
+    return patterns;
+}
+
+function readOcclusion(input, columns, instances, shapes, patterns, originX, originZ) {
+    // A dense byte grid makes the inner vertex loop a handful of array lookups.
+    // Bound its memory and use a sparse set for exceptionally tall or wide tiles.
+    let minY = Infinity, maxY = -Infinity, width = 0, depth = 0;
+    for (const {chunk, x, z, start, count} of columns) {
+        check(x >= originX && z >= originZ && x - originX < 65534 && z - originZ < 65534);
+        width = Math.max(width, x - originX + 3);
+        depth = Math.max(depth, z - originZ + 3);
+        maxY = Math.max(maxY, chunk.coords[start * 3 + 1]);
+        minY = Math.min(minY, chunk.coords[(start + count - 1) * 3 + 1]);
+    }
+    const size = width * depth * (maxY - minY + 3);
+    const dense = size > 0 && size <= 4194304 ? new Uint8Array(size) : null;
+    const sparse = dense ? null : new Set();
+    const offset = dense ? (x, y, z) => (y * width + x) * depth + z
+        : (x, y, z) => y * 4294967296 + x * 65536 + z;
+    const base = dense ? offset(1, 1 - minY, 1) : 0;
+    const neighbour = bit => offset(Math.floor(bit / 9) - 1, Math.floor(bit / 3) % 3 - 1, bit % 3 - 1);
+    for (const pattern of patterns) {
+        if (pattern) for (const sample of pattern) sample.offset = neighbour(sample.bit);
+    }
+    const add = dense ? key => { dense[key] = 1; } : key => sparse.add(key);
+    let edge = input.uint(instances.length) - 1, index = 0;
+    for (const {chunk, x, z, count, start} of columns) {
+        for (let i = start; i < start + count; i++, index++) {
+            const key = base + offset(x - originX, chunk.coords[i * 3 + 1], z - originZ);
+            if (shapes[instances[index]].occluding) add(key);
+            if (edge !== index) continue;
+            let mask = input.uint(0x7ffffff);
+            while (mask) {
+                add(key + neighbour(31 - Math.clz32(mask & -mask)));
+                mask &= mask - 1;
+            }
+            const delta = input.uint(instances.length - index - 1);
+            edge = delta ? index + delta : -1;
+        }
+    }
+    return {dense, sparse, base, offset};
+}
+
+// Use normalized signed bytes and a single flat normal per triangle.
 function setNormal(position, normal, p) {
     const f = Math.fround;
     const ax = f(position[p + 3] - position[p]);
@@ -165,44 +223,59 @@ export function decodeSurfaceTile(buffer, offset = 0) {
     for (let n = input.uint(total); n > 0; n--) {
         palette.push(utf8.decode(input.bytes(input.uint())));
     }
+    const patterns = readPatterns(input, total);
     const templates = [];
     const materials = new Map();
     for (let n = input.uint(total); n > 0; n--) {
         const flags = input.uint(0x7fffffff);
         const id = flags >>> 1;
+        const pattern = patterns[input.uint(patterns.length - 1)];
         if (!materials.has(id)) materials.set(id, {id, count: 0, cursor: 0});
         const rgb = input.bytes(3);
         const values = new Float32Array(15);
         for (let j = 0; j < 15; j++) values[j] = input.value();
-        templates.push({material: materials.get(id), random: flags & 1, values, rgb});
+        templates.push({pattern, material: materials.get(id), random: flags & 1, values, rgb});
     }
     let budget = total;
-    const readIds = count => {
+    const readIds = (count, mode = 0) => {
         const ids = new Uint32Array(count);
-        for (let j = 0; j < count; j++) ids[j] = input.uint(templates.length - 1);
+        for (let j = 0; j < count; j++) {
+            const id = input.uint(templates.length - 1) * (mode === 3 ? 2 : 1);
+            ids[j] = id;
+            if (mode >= 2) {
+                check(id + 1 < templates.length);
+                ids[++j] = id + 1;
+            }
+        }
         return ids;
     };
     const shapes = [];
     for (let n = input.uint(total); n > 0; n--) {
-        const state = input.uint(palette.length - 1);
-        const flags = input.uint(budget * 2 + 1);
-        const size = flags >>> 1;
-        check(size > 0 && (flags & 3) !== 3);
+        const state = input.uint(palette.length * 2 - 1);
+        const flags = input.uint(budget * 4 + 3);
+        const size = flags >>> 2, mode = flags & 3;
+        check(size > 0 && (!mode || size % 2 === 0));
         budget -= size;
-        shapes.push({state, ids: readIds(size), paired: flags & 1, uses: 0});
+        shapes.push({state: state >>> 1, occluding: state & 1, ids: readIds(size, mode), paired: mode !== 0, uses: 0});
     }
     const {chunks, columns, instances, remaining} = readBlocks(input, total, shapes);
+    const cells = readOcclusion(input, columns, instances, shapes, patterns, originX, originZ);
     check(input.uint(total) === remaining);
     const extra = {ids: readIds(remaining), paired: false, uses: 1};
 
     // Count by material once per distinct model, then fill contiguous draw groups.
-    let paired = 0;
+    let paired = 0, inferred = 0;
     for (const shape of [...shapes, extra]) {
         for (const id of shape.ids) templates[id].material.count += shape.uses * 3;
-        if (shape.paired) paired += shape.ids.length / 2 * shape.uses;
+        if (shape.paired) {
+            paired += shape.ids.length / 2 * shape.uses;
+            for (let j = 0; j < shape.ids.length; j += 2) {
+                if (templates[shape.ids[j]].pattern) inferred += shape.uses;
+            }
+        }
     }
     const light = input.bytes(total - paired);
-    const occlusion = input.bytes(total * 3 - paired * 5);
+    const occlusion = input.bytes(total * 3 - paired * 5 - inferred);
     const geometry = new BufferGeometry();
     geometry.userData.surface = {palette, chunks};
     let start = 0;
@@ -219,6 +292,7 @@ export function decodeSurfaceTile(buffer, offset = 0) {
     let face = 0, li = 0, ai = 0;
     let nextTint = input.uint(total) - 1;
     const draw = (shape, x, y, z) => {
+        const key = cells.base + cells.offset(x, y, z);
         let brightness, corners;
         for (let i = 0; i < shape.ids.length; i++, face++) {
             const template = templates[shape.ids[i]];
@@ -236,7 +310,13 @@ export function decodeSurfaceTile(buffer, offset = 0) {
             if (shape.paired) {
                 if ((i & 1) === 0) {
                     brightness = light[li++];
-                    corners = occlusion[ai++];
+                    if (template.pattern) {
+                        corners = 255;
+                        for (const sample of template.pattern) {
+                            const id = key + sample.offset;
+                            if (cells.dense ? cells.dense[id] : cells.sparse.has(id)) corners -= sample.weight;
+                        }
+                    } else corners = occlusion[ai++];
                 }
                 // Triangles ABC, ACD share four two-bit corner values.
                 ao[start] = (corners & 192) + 63;

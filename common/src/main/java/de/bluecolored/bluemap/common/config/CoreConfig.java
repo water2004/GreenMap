@@ -52,6 +52,11 @@ public class CoreConfig {
 
     private LogConfig log = new LogConfig();
 
+    void useOutputPaths(OutputPaths paths) {
+        data = paths.directory(data);
+        if (log.file != null) log.file = paths.file(log.file);
+    }
+
     public Duration getUpdateCooldown() {
         return Duration.ofSeconds(updateCooldown);
     }

@@ -8,7 +8,7 @@ $port        = 3306;
 $username    = 'root';
 $password    = '';
 $database    = 'bluemap';
-$tablePrefix = 'bluemap_';
+$tablePrefix = 'greenmap_bluemap_';
 
 // !!! END - DONT CHANGE ANYTHING AFTER THIS LINE !!!
 

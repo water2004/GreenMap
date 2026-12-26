@@ -314,10 +314,14 @@ public class ResourceModelRenderer implements BlockRenderer {
         // ######## AO
         float ao0 = 1f, ao1 = 1f, ao2 = 1f, ao3 = 1f;
         if (modelResource.isAmbientocclusion()){
-            ao0 = testAo(c0, faceDir);
-            ao1 = testAo(c1, faceDir);
-            ao2 = testAo(c2, faceDir);
-            ao3 = testAo(c3, faceDir);
+            samplePattern = 0;
+            neighbours = 0;
+            ao0 = testAo(c0, faceDir, 0);
+            ao1 = testAo(c1, faceDir, 15);
+            ao2 = testAo(c2, faceDir, 30);
+            ao3 = testAo(c3, faceDir, 45);
+            if (blockModel instanceof SurfaceTile surface && samplePattern > 0)
+                surface.recordOcclusion(face1, samplePattern, neighbours);
         }
 
         tileModel.setAOs(face1, ao0, ao1, ao2);
@@ -413,7 +417,31 @@ public class ResourceModelRenderer implements BlockRenderer {
             direction.rotateAndScale(variant.getTransformMatrix());
     }
 
-    private float testAo(VectorM3f vertex, Direction dir){
+    private long samplePattern;
+    private int neighbours, sampleShift;
+
+    private boolean occludes(int x, int y, int z) {
+        ExtendedBlock neighbour = getRotationRelativeBlock(x, y, z);
+        boolean solid = neighbour.getProperties().isOccluding();
+        if (blockModel instanceof SurfaceTile && samplePattern >= 0) {
+            int dx = neighbour.getX() - block.getX();
+            int dy = neighbour.getY() - block.getY();
+            int dz = neighbour.getZ() - block.getZ();
+            if (Math.abs(dx) > 1 || Math.abs(dy) > 1 || Math.abs(dz) > 1) {
+                samplePattern = -1;
+            } else {
+                int index = (dx + 1) * 9 + (dy + 1) * 3 + dz + 1;
+                // Up to three five-bit neighbour indices per vertex. Zero means unused.
+                samplePattern |= (long) (index + 1) << sampleShift;
+                sampleShift += 5;
+                if (solid) neighbours |= 1 << index;
+            }
+        }
+        return solid;
+    }
+
+    private float testAo(VectorM3f vertex, Direction dir, int shift) {
+        sampleShift = shift;
         Vector3i dirVec = dir.toVector();
         int occluding = 0;
 
@@ -440,19 +468,19 @@ public class ResourceModelRenderer implements BlockRenderer {
 
 
         if (x * dirVec.getX() + y * dirVec.getY() > 0){
-            if (getRotationRelativeBlock(x, y, 0).getProperties().isOccluding()) occluding++;
+            if (occludes(x, y, 0)) occluding++;
         }
 
         if (x * dirVec.getX() + z * dirVec.getZ() > 0){
-            if (getRotationRelativeBlock(x, 0, z).getProperties().isOccluding()) occluding++;
+            if (occludes(x, 0, z)) occluding++;
         }
 
         if (y * dirVec.getY() + z * dirVec.getZ() > 0){
-            if (getRotationRelativeBlock(0, y, z).getProperties().isOccluding()) occluding++;
+            if (occludes(0, y, z)) occluding++;
         }
 
         if (x * dirVec.getX() + y * dirVec.getY() + z * dirVec.getZ() > 0){
-            if (getRotationRelativeBlock(x, y, z).getProperties().isOccluding()) occluding++;
+            if (occludes(x, y, z)) occluding++;
         }
 
         if (occluding > 3) occluding = 3;

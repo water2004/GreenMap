@@ -25,6 +25,7 @@
 package de.bluecolored.bluemap.common.config.storage;
 
 import de.bluecolored.bluemap.common.config.ConfigurationException;
+import de.bluecolored.bluemap.common.config.OutputPaths;
 import de.bluecolored.bluemap.core.storage.compression.Compression;
 import de.bluecolored.bluemap.core.storage.file.FileStorage;
 import lombok.Getter;
@@ -40,6 +41,10 @@ public class FileConfig extends StorageConfig {
     private Path root = Path.of("bluemap", "web", "maps");
     private String compression = Compression.GZIP.getKey().getFormatted();
     private boolean atomic = true;
+
+    public void useOutputPaths(OutputPaths paths) {
+        root = paths.directory(root);
+    }
 
     public Compression getCompression() throws ConfigurationException {
         return parseKey(Compression.REGISTRY, compression, "compression");

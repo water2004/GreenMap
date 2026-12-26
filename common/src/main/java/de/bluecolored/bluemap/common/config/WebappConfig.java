@@ -41,6 +41,10 @@ public class WebappConfig {
 
     private Path webroot = Path.of("bluemap", "web");
 
+    void useOutputPaths(OutputPaths paths) {
+        webroot = paths.directory(webroot);
+    }
+
     private boolean useCookies = true;
 
     private boolean defaultToFlatView = false;

@@ -54,6 +54,10 @@ final class SurfaceNbt {
 
     private SurfaceNbt() {}
 
+    static boolean hasDisplayData(BlockEntity entity) {
+        return entity instanceof SignBlockEntity || entity instanceof BannerBlockEntity || entity instanceof SkullBlockEntity;
+    }
+
     static byte[] encode(BlockEntity entity) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (NBTWriter out = new NBTWriter(bytes)) {

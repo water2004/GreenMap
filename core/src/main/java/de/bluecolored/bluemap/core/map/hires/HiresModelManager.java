@@ -37,6 +37,7 @@ import de.bluecolored.bluemap.core.world.World;
 import lombok.Getter;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.Collection;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -83,9 +84,6 @@ public class HiresModelManager {
                     renderPass.render(world, modelMin, modelMax, modelAnchor, modelView.initialize(), tileMetaConsumer);
                 }
                 save(modelView, tile);
-            } catch (MaxCapacityReachedException ex) {
-                Logger.global.noFloodWarning("max-capacity-reached",
-                        "One or more map-tiles are too complex to be completed (@~ %s to %s): %s".formatted(modelMin, modelMax, ex));
             } finally {
                 ArrayTileModel.instancePool().recycleInstance(model);
             }
@@ -126,9 +124,9 @@ public class HiresModelManager {
     private void save(SurfaceTile model, Vector2i tile) {
         try {
             storage.write(tile.getX(), tile.getY(), model::write);
-        } catch (IOException e){
-            Logger.global.logError("Failed to save hires model: " + tile, e);
-            return;
+        } catch (IOException e) {
+            // Let the update task mark the tile as failed instead of recording it as complete.
+            throw new UncheckedIOException("Failed to save surface tile " + tile, e);
         }
 
         // notify listeners that the tile changed
