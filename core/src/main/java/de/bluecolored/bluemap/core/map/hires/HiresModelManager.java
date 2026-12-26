@@ -31,6 +31,7 @@ import de.bluecolored.bluemap.core.map.TextureGallery;
 import de.bluecolored.bluemap.core.map.TileMetaConsumer;
 import de.bluecolored.bluemap.core.resources.pack.resourcepack.ResourcePack;
 import de.bluecolored.bluemap.core.storage.GridStorage;
+import de.bluecolored.bluemap.core.storage.MapStorage;
 import de.bluecolored.bluemap.core.util.Grid;
 import de.bluecolored.bluemap.core.util.math.Color;
 import de.bluecolored.bluemap.core.world.World;
@@ -47,6 +48,7 @@ public class HiresModelManager {
 
     private final World world;
     private final GridStorage storage;
+    private final SurfaceModels models;
     private final boolean ambient;
     private final ThreadLocal<Collection<RenderPass>> renderPasses;
     private final List<Consumer<Vector2i>> tileUpdateListeners = new CopyOnWriteArrayList<>();
@@ -54,9 +56,10 @@ public class HiresModelManager {
     @Getter
     private final Grid tileGrid;
 
-    public HiresModelManager(World world, GridStorage storage, ResourcePack resourcePack, TextureGallery textureGallery, RenderSettings renderSettings, Grid tileGrid) {
+    public HiresModelManager(World world, MapStorage storage, ResourcePack resourcePack, TextureGallery textureGallery, RenderSettings renderSettings, Grid tileGrid) throws IOException {
         this.world = world;
-        this.storage = storage;
+        this.storage = storage.hiresTiles();
+        this.models = new SurfaceModels(storage);
         this.ambient = renderSettings.getAmbientLight() > 0;
         this.tileGrid = tileGrid;
 
@@ -77,7 +80,7 @@ public class HiresModelManager {
 
         if (save) {
             ArrayTileModel model = ArrayTileModel.instancePool().claimInstance();
-            SurfaceTile modelView = new SurfaceTile(model, modelAnchor.getX(), modelAnchor.getZ(), ambient);
+            SurfaceTile modelView = new SurfaceTile(model, modelAnchor.getX(), modelAnchor.getZ(), ambient, models);
 
             try {
                 for (RenderPass renderPass : renderPasses.get()) {
@@ -113,6 +116,10 @@ public class HiresModelManager {
         );
     }
 
+    public void resetModels() {
+        models.reset();
+    }
+
     public void addTileUpdateListener(Consumer<Vector2i> listener) {
         tileUpdateListeners.add(listener);
     }
@@ -123,6 +130,7 @@ public class HiresModelManager {
 
     private void save(SurfaceTile model, Vector2i tile) {
         try {
+            model.prepare();
             storage.write(tile.getX(), tile.getY(), model::write);
         } catch (IOException e) {
             // Let the update task mark the tile as failed instead of recording it as complete.

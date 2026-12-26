@@ -133,21 +133,94 @@ function readBlocks(input, total, shapes) {
 }
 
 // Each model samples the same rotated neighbours for every copy of a quad.
-function readPatterns(input, total) {
-    const patterns = [null];
-    for (let n = input.uint(total); n > 0; n--) {
-        let bits = input.view.getBigUint64(input.pos);
-        input.pos += 8;
-        const offsets = [];
-        for (let i = 0; i < 12; i++, bits >>= 5n) {
-            const id = Number(bits & 31n);
-            check(id <= 27);
-            if (id) offsets.push({bit: id - 1, weight: 1 << (6 - 2 * Math.floor(i / 3))});
-        }
-        check(bits === 0n && offsets.length > 0);
-        patterns.push(offsets);
+function readPattern(input) {
+    let bits = input.view.getBigUint64(input.pos);
+    input.pos += 8;
+    if (!bits) return null;
+    const offsets = [];
+    for (let i = 0; i < 12; i++, bits >>= 5n) {
+        const id = Number(bits & 31n);
+        check(id <= 27);
+        if (id) offsets.push({bit: id - 1, weight: 1 << (6 - 2 * Math.floor(i / 3))});
     }
-    return patterns;
+    check(bits === 0n && offsets.length > 0);
+    return offsets;
+}
+
+const PAGE_SIZE = 1024;
+
+// Pages contain only reusable resource models. Their indices remain stable across restarts.
+export function decodeSurfaceModels(buffer) {
+    const input = new Reader(buffer, 0);
+    check(input.int() === 0x474d4d01);
+    const faces = [], models = [];
+    const count = input.int();
+    check(count > 0 && count <= MAX_TRIANGLES && count * 76 <= buffer.byteLength);
+    for (let i = 0; i < count; i++) {
+        const material = input.int(), tint = input.int();
+        const pattern = readPattern(input);
+        const values = new Float32Array(15);
+        for (let j = 0; j < 15; j++) values[j] = input.value();
+        const rgb = [tint >>> 16, (tint >>> 8) & 255, tint & 255];
+        faces.push({material: material >>> 1, random: material & 1, rgb, pattern, values});
+    }
+    const size = input.int();
+    check(size > 0 && size <= PAGE_SIZE);
+    for (let i = 0; i < size; i++) {
+        const model = [], length = input.int();
+        check(length > 0 && length <= MAX_TRIANGLES);
+        for (let j = 0; j < length; j++) {
+            const face = faces[input.int()];
+            check(face);
+            model.push(face);
+        }
+        models.push(model);
+    }
+    check(input.pos === buffer.byteLength);
+    return models;
+}
+
+export class SurfaceModelLoader {
+    constructor(path) {
+        this.path = path;
+        this.pages = new Map();
+        this.pending = new Map();
+    }
+
+    async loadPage(page, required) {
+        const cached = this.pages.get(page);
+        if (cached && cached.length >= required) return;
+        if (this.pending.has(page)) {
+            await this.pending.get(page);
+            return this.loadPage(page, required);
+        }
+        const fetchPage = async () => {
+            const url = this.path + page + ".gmm?min=" + required;
+            const response = await fetch(url, {cache: "no-cache"});
+            if (!response.ok) throw new Error("Failed to load GreenMap models: " + response.status);
+            let bytes = await response.arrayBuffer();
+            // Map assets are self-compressed, independent of the tile storage codec.
+            if (new DataView(bytes).getUint16(0) === 0x1f8b) {
+                const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+                bytes = await new Response(stream).arrayBuffer();
+            }
+            const models = decodeSurfaceModels(bytes);
+            check(models.length >= required);
+            this.pages.set(page, models);
+        };
+        this.pending.set(page, fetchPage());
+        try {
+            await this.pending.get(page);
+        } finally {
+            this.pending.delete(page);
+        }
+    }
+
+    async decode(buffer) {
+        const header = readHeader(buffer);
+        await Promise.all([...header.required].map(([page, count]) => this.loadPage(page, count)));
+        return buildGeometry(header, this.pages);
+    }
 }
 
 function readOcclusion(input, columns, instances, shapes, patterns, originX, originZ) {
@@ -210,61 +283,64 @@ function setNormal(position, normal, p) {
     }
 }
 
-/** Decode one hires response. Chunks intersecting a BlueMap tile share its model dictionary. */
-export function decodeSurfaceTile(buffer, offset = 0) {
-    const input = new Reader(buffer, offset);
+function readHeader(buffer) {
+    const input = new Reader(buffer, 0);
     check(input.int() === 0x474d4301);
     const originX = input.int(), originZ = input.int();
     const total = input.uint(MAX_TRIANGLES);
-    check(total <= input.view.byteLength);
-    const palette = [];
+    check(total <= input.view.byteLength * 2);
+    const palette = [], shapes = [], required = new Map();
     for (let n = input.uint(total); n > 0; n--) {
         palette.push(utf8.decode(input.bytes(input.uint())));
     }
-    const patterns = readPatterns(input, total);
-    const templates = [];
-    const materials = new Map();
-    for (let n = input.uint(total); n > 0; n--) {
-        const flags = input.uint(0x7fffffff);
-        const id = flags >>> 1;
-        if (!materials.has(id)) materials.set(id, {id, count: 0, cursor: 0});
-        templates.push({material: materials.get(id), random: flags & 1, values: new Float32Array(15)});
-    }
-    for (const template of templates) template.pattern = patterns[input.uint(patterns.length - 1)];
-    for (const template of templates) template.rgb = input.bytes(3);
-    const valueCount = input.uint(templates.length * 15);
-    check(valueCount * 4 <= input.view.byteLength - input.pos);
-    const values = new Float32Array(valueCount);
-    for (let i = 0; i < valueCount; i++) values[i] = input.value();
-    for (let i = 0; i < 15; i++) {
-        for (const template of templates) template.values[i] = values[input.uint(valueCount - 1)];
-    }
-    let budget = total;
-    const readIds = (count, mode = 0) => {
-        const ids = new Uint32Array(count);
-        for (let j = 0; j < count; j++) {
-            const id = input.uint(templates.length - 1) * (mode === 3 ? 2 : 1);
-            ids[j] = id;
-            if (mode >= 2) {
-                check(id + 1 < templates.length);
-                ids[++j] = id + 1;
-            }
-        }
-        return ids;
+    const requireModel = id => {
+        const page = Math.floor(id / PAGE_SIZE);
+        required.set(page, Math.max(required.get(page) || 0, id % PAGE_SIZE + 1));
     };
-    const shapes = [];
     for (let n = input.uint(total); n > 0; n--) {
         const state = input.uint(palette.length * 2 - 1);
-        const flags = input.uint(budget * 4 + 3);
-        const size = flags >>> 2, mode = flags & 3;
-        check(size > 0 && (!mode || size % 2 === 0));
-        budget -= size;
-        shapes.push({state: state >>> 1, occluding: state & 1, ids: readIds(size, mode), paired: mode !== 0, uses: 0});
+        const flags = input.uint();
+        requireModel(flags >>> 1);
+        shapes.push({state: state >>> 1, occluding: state & 1, model: flags >>> 1, paired: flags & 1, uses: 0});
+    }
+    const extraId = input.uint() - 1;
+    if (extraId >= 0) requireModel(extraId);
+    return {input, originX, originZ, total, palette, shapes, required, extraId};
+}
+
+export function decodeSurfaceTile(buffer, pages) {
+    return buildGeometry(readHeader(buffer), pages);
+}
+
+function buildGeometry({input, originX, originZ, total, palette, shapes, extraId}, pages) {
+    const templates = [], indices = new Map(), materials = new Map(), patterns = [];
+    const resolve = face => {
+        if (indices.has(face)) return indices.get(face);
+        const id = face.material;
+        if (!materials.has(id)) materials.set(id, {id, count: 0, cursor: 0});
+        // Mutable draw cursors and sampling strides are local to this tile.
+        const pattern = face.pattern?.map(sample => ({...sample}));
+        if (pattern) patterns.push(pattern);
+        const index = templates.length;
+        templates.push({...face, pattern, material: materials.get(id)});
+        indices.set(face, index);
+        return index;
+    };
+    let budget = total;
+    const model = id => {
+        const faces = pages.get(Math.floor(id / PAGE_SIZE))?.[id % PAGE_SIZE];
+        check(faces && faces.length <= budget);
+        budget -= faces.length;
+        return faces.map(resolve);
+    };
+    for (const shape of shapes) {
+        shape.ids = model(shape.model);
+        check(!shape.paired || shape.ids.length % 2 === 0);
     }
     const {chunks, columns, instances, remaining} = readBlocks(input, total, shapes);
+    const extra = {ids: extraId < 0 ? [] : model(extraId), paired: false, uses: 1};
+    check(extra.ids.length === remaining);
     const cells = readOcclusion(input, columns, instances, shapes, patterns, originX, originZ);
-    check(input.uint(total) === remaining);
-    const extra = {ids: readIds(remaining), paired: false, uses: 1};
 
     // Count by material once per distinct model, then fill contiguous draw groups.
     let paired = 0, inferred = 0;

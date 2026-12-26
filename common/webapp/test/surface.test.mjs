@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
+import {gunzipSync} from "node:zlib";
 import {test} from "node:test";
 import {PRBMLoader} from "./PRBMLoader.mjs";
-import {decodeSurfaceTile} from "../src/js/map/hires/SurfaceTile.js";
+import {decodeSurfaceModels, decodeSurfaceTile} from "../src/js/map/hires/SurfaceTile.js";
 
 const loader = new PRBMLoader();
 const fixture = process.argv[2] || new URL("../../../core/build/surface-test/tile", import.meta.url).href;
@@ -13,7 +14,10 @@ const read = ext => {
 
 test("GMC reconstructs every original BlueMap vertex attribute and draw group", () => {
     const expected = loader.parse(read(".prbm"));
-    const actual = decodeSurfaceTile(read(".gmc"));
+    const models = decodeSurfaceModels(new Uint8Array(gunzipSync(read(".gmm"))).buffer);
+    const pages = new Map([[0, models]]);
+    assert.throws(() => decodeSurfaceTile(read(".gmc"), new Map()));
+    const actual = decodeSurfaceTile(read(".gmc"), pages);
     assert.deepEqual(actual.groups, expected.groups);
     assert.deepEqual(Object.keys(actual.attributes), Object.keys(expected.attributes));
     for (const [name, attribute] of Object.entries(expected.attributes)) {
@@ -33,10 +37,13 @@ test("GMC reconstructs every original BlueMap vertex attribute and draw group", 
 
 test("rejects truncated, oversized or unsupported tiles", () => {
     const input = read(".gmc");
-    assert.throws(() => decodeSurfaceTile(input.slice(0, -1)));
+    const raw = new Uint8Array(gunzipSync(read(".gmm"))).buffer;
+    const pages = new Map([[0, decodeSurfaceModels(raw)]]);
+    assert.throws(() => decodeSurfaceModels(raw.slice(0, -1)));
+    assert.throws(() => decodeSurfaceTile(input.slice(0, -1), pages));
     const view = new DataView(input);
     view.setUint32(12, 0xffffffff);
-    assert.throws(() => decodeSurfaceTile(input));
+    assert.throws(() => decodeSurfaceTile(input, pages));
     view.setUint8(3, 2);
-    assert.throws(() => decodeSurfaceTile(input));
+    assert.throws(() => decodeSurfaceTile(input, pages));
 });

@@ -24,7 +24,7 @@
  */
 import {pathFromCoords} from "../util/Utils";
 import {Mesh, Material} from "three";
-import {decodeSurfaceTile} from "./hires/SurfaceTile.js";
+import {SurfaceModelLoader} from "./hires/SurfaceTile.js";
 import {RevalidatingFileLoader} from "../util/RevalidatingFileLoader";
 
 export class TileLoader {
@@ -45,6 +45,7 @@ export class TileLoader {
         Object.defineProperty( this, 'isTileLoader', { value: true } );
 
         this.tilePath = tilePath;
+        this.models = new SurfaceModelLoader(tilePath + "../../assets/greenmap/models/");
         this.material = material;
         this.tileSettings = tileSettings;
 
@@ -83,7 +84,12 @@ export class TileLoader {
                             return;
                         }
 
-                        let geometry = decodeSurfaceTile(data);
+                        const geometry = await this.models.decode(data);
+                        if (cancelCheck()) {
+                            geometry.dispose();
+                            reject({status: "cancelled"});
+                            return;
+                        }
 
                         let object = new Mesh(geometry, this.material);
 

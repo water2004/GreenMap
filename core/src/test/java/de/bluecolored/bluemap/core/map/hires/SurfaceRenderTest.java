@@ -30,12 +30,15 @@ import de.bluecolored.bluemap.core.map.hires.block.BlockRenderPass;
 import de.bluecolored.bluemap.core.map.mask.Mask;
 import de.bluecolored.bluemap.core.resources.pack.PackVersion;
 import de.bluecolored.bluemap.core.resources.pack.resourcepack.ResourcePack;
+import de.bluecolored.bluemap.core.storage.compression.Compression;
+import de.bluecolored.bluemap.core.storage.file.FileMapStorage;
 import de.bluecolored.bluemap.core.world.BlockState;
 import de.bluecolored.bluemap.core.world.Chunk;
 import de.bluecolored.bluemap.core.world.DimensionType;
 import de.bluecolored.bluemap.core.world.LightData;
 import de.bluecolored.bluemap.core.world.World;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 import java.io.ByteArrayOutputStream;
@@ -110,7 +113,8 @@ class SurfaceRenderTest {
 
     @Test
     @EnabledIfEnvironmentVariable(named = "MINECRAFT_CLIENT_JAR", matches = ".+")
-    void compareVanillaTiles() throws Exception {
+    void compareVanillaTiles(@TempDir Path root) throws Exception {
+        var library = new SurfaceModels(new FileMapStorage(root, Compression.GZIP, true));
         ResourcePack pack = new ResourcePack(new PackVersion(34, 0));
         pack.loadResources(List.of(Path.of("src/main/resourceExtensions"), Path.of(System.getenv("MINECRAFT_CLIENT_JAR"))));
         TextureGallery gallery = new TextureGallery();
@@ -129,7 +133,7 @@ class SurfaceRenderTest {
         for (Terrain terrain : Terrain.values()) {
             World world = terrain.world();
             var old = new ArrayTileModel(1024);
-            var compact = new SurfaceTile(new ArrayTileModel(32), -32, 0, false);
+            var compact = new SurfaceTile(new ArrayTileModel(32), -32, 0, false, library);
             Vector3i min = new Vector3i(-32, 48, 0), max = new Vector3i(-1, 90, 31), origin = new Vector3i(-32, 0, 0);
             pass.render(world, min, max, origin, new TileModelView(old));
             pass.render(world, min, max, origin, compact);
@@ -139,12 +143,17 @@ class SurfaceRenderTest {
             var gmc = new ByteArrayOutputStream();
             compact.write(gmc);
             Files.write(target.resolve(terrain + ".gmc"), gmc.toByteArray());
+            Files.write(target.resolve(terrain + ".gmm"), Files.readAllBytes(root.resolve("assets/greenmap/models/0.gmm")));
             Files.write(target.resolve(terrain + ".prbm"), legacy.toByteArray());
             int a = gzip(legacy.toByteArray()), b = gzip(gmc.toByteArray());
             System.out.printf("%s %d triangles, gzip %d -> %d (%.2fx)%n", terrain, old.size(), a, b, (double) a / b);
             referenceSize += a;
             compactSize += b;
         }
+        try (var pages = Files.list(root.resolve("assets/greenmap/models"))) {
+            for (Path page : pages.toList()) compactSize += (int) Files.size(page);
+        }
+        System.out.printf("Includes catalogue: %d -> %d (%.2fx)%n", referenceSize, compactSize, (double) referenceSize / compactSize);
         assertTrue(referenceSize >= compactSize * 10, "Combined compressed size should decrease by at least 10x");
     }
 }
