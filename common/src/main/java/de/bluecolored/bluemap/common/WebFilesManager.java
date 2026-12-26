@@ -123,8 +123,7 @@ public class WebFilesManager {
             return;
         }
 
-        // Install the matching viewer without replacing a customized SQL bridge,
-        // translations, scripts or map data. Publish the new index last.
+        // Update GreenMap's own viewer, leaving local customizations alone.
         byte[] html = null;
         try (ZipInputStream zip = new ZipInputStream(zippedWebapp.openStream())) {
             for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
@@ -138,8 +137,6 @@ public class WebFilesManager {
             }
         }
         if (html == null) throw new IOException("Bundled webapp is missing index.html");
-        Path backup = webRoot.resolve("index.html.before-greenmap");
-        if (!Files.exists(backup)) Files.copy(index, backup);
         Files.write(index, html);
     }
 

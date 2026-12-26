@@ -48,6 +48,11 @@ public class WebserverConfig {
 
     private LogConfig log = new LogConfig();
 
+    void useOutputPaths(OutputPaths paths) {
+        webroot = paths.directory(webroot);
+        if (log.file != null) log.file = paths.file(log.file);
+    }
+
     private Map<String, String> additionalHeaders = Map.of();
 
     public InetAddress resolveIp() throws UnknownHostException {

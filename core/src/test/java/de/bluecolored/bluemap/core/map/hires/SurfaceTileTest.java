@@ -51,7 +51,7 @@ class SurfaceTileTest {
         ArrayTileModel model = new ArrayTileModel(4);
         SurfaceTile tile = new SurfaceTile(model, -30, 2, false);
         ArrayTileModel expected = new ArrayTileModel(4);
-        // The default translated BlueMap grid intersects several Minecraft chunks.
+        // An unaligned tile may intersect several Minecraft chunks.
         for (int i = 0; i < 3; i++) {
             int x = i == 2 ? 1 : -30;
             int y = i == 0 ? 320 : -64;
@@ -87,7 +87,7 @@ class SurfaceTileTest {
         tile.capture(0, -1, 0, GRASS, sign());
         byte[] empty = encode(tile);
         assertFalse(new String(empty, StandardCharsets.UTF_8).contains("minecraft"));
-        assertEquals(20, empty.length);
+        assertEquals(22, empty.length);
         SurfaceTile ambient = new SurfaceTile(model, 0, 0, true);
         triangle(ambient, 1, 0, 0);
         ambient.capture(0, -1, 0, GRASS, null);

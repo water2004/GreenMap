@@ -128,7 +128,9 @@ public class SQLConfig extends StorageConfig {
             Please check your 'table-prefix' setting in your configuration and make sure it only consists of
             up to 32 lowercase letters (a-z), digits (0-9) and underscores (_).
             """.formatted(tablePrefix).strip());
-        return tablePrefix;
+        String isolated = "greenmap_" + tablePrefix;
+        if (isolated.length() <= 32) return isolated;
+        return "greenmap_" + tablePrefix.substring(0, 14) + "_" + Integer.toHexString(tablePrefix.hashCode());
     }
 
     @Override

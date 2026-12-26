@@ -25,6 +25,7 @@
 package de.bluecolored.bluemap.common.config;
 
 import de.bluecolored.bluemap.common.BlueMapConfiguration;
+import de.bluecolored.bluemap.common.config.storage.FileConfig;
 import de.bluecolored.bluemap.common.config.storage.StorageConfig;
 import de.bluecolored.bluemap.common.serverinterface.ServerWorld;
 import de.bluecolored.bluemap.core.BlueMap;
@@ -102,6 +103,14 @@ public class BlueMapConfigManager implements BlueMapConfiguration {
         this.webserverConfig = loadWebserverConfig(webappConfig.getWebroot(), coreConfig.getData());
         this.pluginConfig = usePluginConfig ? loadPluginConfig() : new PluginConfig();
         this.storageConfigs = Collections.unmodifiableMap(loadStorageConfigs(webappConfig.getWebroot()));
+        // Resolve output paths in memory only, after reading all shared configuration.
+        OutputPaths paths = new OutputPaths(coreConfig.getData(), webappConfig.getWebroot());
+        coreConfig.useOutputPaths(paths);
+        webappConfig.useOutputPaths(paths);
+        webserverConfig.useOutputPaths(paths);
+        for (StorageConfig storage : storageConfigs.values()) {
+            if (storage instanceof FileConfig file) file.useOutputPaths(paths);
+        }
         this.mapConfigs = Collections.unmodifiableMap(loadMapConfigs(autoConfigWorlds));
         this.packsFolder = packsFolder;
         this.minecraftVersion = minecraftVersion;

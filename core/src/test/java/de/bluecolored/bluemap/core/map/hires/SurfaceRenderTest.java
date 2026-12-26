@@ -112,7 +112,7 @@ class SurfaceRenderTest {
     @EnabledIfEnvironmentVariable(named = "MINECRAFT_CLIENT_JAR", matches = ".+")
     void compareVanillaTiles() throws Exception {
         ResourcePack pack = new ResourcePack(new PackVersion(34, 0));
-        pack.loadResources(List.of(Path.of(System.getenv("MINECRAFT_CLIENT_JAR")), Path.of("src/main/resourceExtensions")));
+        pack.loadResources(List.of(Path.of("src/main/resourceExtensions"), Path.of(System.getenv("MINECRAFT_CLIENT_JAR"))));
         TextureGallery gallery = new TextureGallery();
         gallery.put(pack.getTextures());
         var pass = new BlockRenderPass(pack, gallery, new RenderSettings() {

@@ -58,6 +58,7 @@ public final class SurfaceTile extends TileModelView {
     private final BitSet randomOffset = new BitSet();
     private final Stream heights = new Stream(), models = new Stream(), lights = new Stream();
     private final Stream ao = new Stream(), tints = new Stream();
+    private final SurfaceOcclusion shading = new SurfaceOcclusion();
     private Triangle candidate = new Triangle();
     private int triangles, blocks, previousTop, previousY, previousTint = -1;
 
@@ -74,12 +75,20 @@ public final class SurfaceTile extends TileModelView {
         randomOffset.set(getStart(), getStart() + getSize());
     }
 
+    public void recordOcclusion(int face, long pattern, int neighbours) {
+        if (lit(face)) shading.record(face, pattern, neighbours);
+    }
+
     public void capture(BlockNeighborhood block) {
         if (getSize() != 0)
-            capture(block.getX(), block.getY(), block.getZ(), block.getBlockState(), block.getBlockEntity());
+            capture(block.getX(), block.getY(), block.getZ(), block.getBlockState(), block.getBlockEntity(), block.getProperties().isOccluding());
     }
 
     void capture(int x, int y, int z, BlockState state, BlockEntity entity) {
+        capture(x, y, z, state, entity, false);
+    }
+
+    private void capture(int x, int y, int z, BlockState state, BlockEntity entity, boolean occluding) {
         int start = getStart(), end = start + getSize(), visible = 0;
         for (int i = start; i < end; i++) {
             if (lit(i)) visible++;
@@ -100,7 +109,8 @@ public final class SurfaceTile extends TileModelView {
                 heights.varInt(previousY - y - 1);
             }
             previousY = y;
-            if (entity != null) entities.put(blocks, entity);
+            if (SurfaceNbt.hasDisplayData(entity)) entities.put(blocks, entity);
+            shading.capture(blocks, x - originX, y, z - originZ, occluding);
             blocks++;
 
             int[] ids = new int[visible];
@@ -112,7 +122,8 @@ public final class SurfaceTile extends TileModelView {
                 if ((n & 1) == 1) first = face;
                 else if (paired && !isQuad(first, face)) paired = false;
             }
-            Shape shape = new Shape(states.computeIfAbsent(state, k -> states.size()), paired, ids);
+            int stateId = states.computeIfAbsent(state, k -> states.size());
+            Shape shape = new Shape(stateId << 1 | (occluding ? 1 : 0), paired, ids);
             models.varInt(shapes.computeIfAbsent(shape, k -> shapes.size()));
             first = -1;
             for (int face = start; face < end; face++) {
@@ -121,12 +132,15 @@ public final class SurfaceTile extends TileModelView {
                 else if (first == -1) first = face;
                 else {
                     lights.write(light(face));
-                    ao.write((occlusion(first, 0) & 192) | (occlusion(first, 1) & 192) >> 2
-                            | (occlusion(first, 2) & 192) >> 4 | occlusion(face, 2) >> 6);
+                    if (shading.pattern(first) == 0) {
+                        ao.write((occlusion(first, 0) & 192) | (occlusion(first, 1) & 192) >> 2
+                                | (occlusion(first, 2) & 192) >> 4 | occlusion(face, 2) >> 6);
+                    }
                     first = -1;
                 }
             }
         }
+        shading.reset();
         randomOffset.clear();
         reset();
     }
@@ -161,6 +175,7 @@ public final class SurfaceTile extends TileModelView {
     }
 
     private int template(int face) {
+        candidate.pattern = shading.pattern(face);
         candidate.material = scratch.materialIndex[face] << 1 | (randomOffset.get(face) ? 1 : 0);
         System.arraycopy(scratch.position, face * 9, candidate.values, 0, 9);
         System.arraycopy(scratch.uv, face * 6, candidate.values, 9, 6);
@@ -202,9 +217,12 @@ public final class SurfaceTile extends TileModelView {
             header.varInt(name.length);
             header.writeBytes(name);
         }
+        header.varInt(shading.patterns.size());
+        for (long pattern : shading.patterns.keySet()) out.writeLong(pattern);
         header.varInt(templates.size());
         for (Triangle triangle : templates.keySet()) {
             header.varInt(triangle.material);
+            header.varInt(triangle.pattern);
             header.rgb(triangle.tint);
             for (float value : triangle.values) {
                 int n = (int) (value * 16);
@@ -219,8 +237,10 @@ public final class SurfaceTile extends TileModelView {
         header.varInt(shapes.size());
         for (Shape shape : shapes.keySet()) {
             header.varInt(shape.state);
-            header.varInt(shape.ids.length << 1 | (shape.paired ? 1 : 0));
-            for (int id : shape.ids) header.varInt(id);
+            int mode = shape.encoding();
+            header.varInt(shape.ids.length << 2 | mode);
+            for (int i = 0; i < shape.ids.length; i += mode >= 2 ? 2 : 1)
+                header.varInt(mode == 3 ? shape.ids[i] >>> 1 : shape.ids[i]);
         }
         header.varInt(chunks.size());
         for (ChunkData chunk : chunks.values()) {
@@ -238,6 +258,9 @@ public final class SurfaceTile extends TileModelView {
         header.writeTo(stream);
         heights.writeTo(stream);
         models.writeTo(stream);
+        Stream edges = new Stream();
+        shading.writeEdges(edges);
+        edges.writeTo(stream);
         extras.writeTo(stream);
         lights.writeTo(stream);
         ao.writeTo(stream);
@@ -252,6 +275,17 @@ public final class SurfaceTile extends TileModelView {
     }
 
     private record Shape(int state, boolean paired, int[] ids) {
+        // Most quad templates arrive in consecutive pairs and need only one index.
+        int encoding() {
+            if (!paired) return 0;
+            int mode = 3;
+            for (int i = 0; i < ids.length; i += 2) {
+                if (ids[i + 1] != ids[i] + 1) return 1;
+                if ((ids[i] & 1) != 0) mode = 2;
+            }
+            return mode;
+        }
+
         @Override
         public boolean equals(Object obj) {
             return obj instanceof Shape s && state == s.state && paired == s.paired && Arrays.equals(ids, s.ids);
@@ -264,21 +298,21 @@ public final class SurfaceTile extends TileModelView {
     }
 
     private static final class Triangle {
-        int material, index, tint;
+        int material, index, tint, pattern;
         final float[] values = new float[15];
 
         @Override
         public boolean equals(Object obj) {
-            return obj instanceof Triangle t && material == t.material && Arrays.equals(values, t.values);
+            return obj instanceof Triangle t && material == t.material && pattern == t.pattern && Arrays.equals(values, t.values);
         }
 
         @Override
         public int hashCode() {
-            return 31 * material + Arrays.hashCode(values);
+            return 31 * (31 * material + pattern) + Arrays.hashCode(values);
         }
     }
 
-    private static final class Stream extends ByteArrayOutputStream {
+    static final class Stream extends ByteArrayOutputStream {
         void varInt(int value) {
             while ((value & ~127) != 0) {
                 write(value | 128);
