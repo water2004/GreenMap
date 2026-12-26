@@ -217,23 +217,25 @@ public final class SurfaceTile extends TileModelView {
             header.varInt(name.length);
             header.writeBytes(name);
         }
+        header.finishSection(stream);
         header.varInt(shading.patterns.size());
         for (long pattern : shading.patterns.keySet()) out.writeLong(pattern);
+        // A tile repeats the same few UV and position components across many materials.
+        // Keep the original floats once and group like components for the compressor.
         header.varInt(templates.size());
+        for (Triangle triangle : templates.keySet()) header.varInt(triangle.material);
+        for (Triangle triangle : templates.keySet()) header.varInt(triangle.pattern);
+        for (Triangle triangle : templates.keySet()) header.rgb(triangle.tint);
+        Map<Float, Integer> values = new LinkedHashMap<>();
         for (Triangle triangle : templates.keySet()) {
-            header.varInt(triangle.material);
-            header.varInt(triangle.pattern);
-            header.rgb(triangle.tint);
-            for (float value : triangle.values) {
-                int n = (int) (value * 16);
-                if (n >= -64 && n < 191 && value == n / 16f) {
-                    header.write(n + 64);
-                } else {
-                    header.write(255);
-                    out.writeFloat(value);
-                }
-            }
+            for (float value : triangle.values) values.computeIfAbsent(value, key -> values.size());
         }
+        header.varInt(values.size());
+        for (float value : values.keySet()) out.writeFloat(value);
+        for (int i = 0; i < 15; i++) {
+            for (Triangle triangle : templates.keySet()) header.varInt(values.get(triangle.values[i]));
+        }
+        header.finishSection(stream);
         header.varInt(shapes.size());
         for (Shape shape : shapes.keySet()) {
             header.varInt(shape.state);
@@ -242,6 +244,7 @@ public final class SurfaceTile extends TileModelView {
             for (int i = 0; i < shape.ids.length; i += mode >= 2 ? 2 : 1)
                 header.varInt(mode == 3 ? shape.ids[i] >>> 1 : shape.ids[i]);
         }
+        header.finishSection(stream);
         header.varInt(chunks.size());
         for (ChunkData chunk : chunks.values()) {
             out.writeInt(chunk.x);
@@ -255,14 +258,15 @@ public final class SurfaceTile extends TileModelView {
             header.varInt(data.length);
             header.writeBytes(data);
         }
-        header.writeTo(stream);
-        heights.writeTo(stream);
-        models.writeTo(stream);
+        header.finishSection(stream);
+        heights.finishSection(stream);
+        models.finishSection(stream);
         Stream edges = new Stream();
         shading.writeEdges(edges);
         edges.writeTo(stream);
         extras.writeTo(stream);
-        lights.writeTo(stream);
+        if (edges.size() >= 512) stream.flush();
+        lights.finishSection(stream);
         ao.writeTo(stream);
         tints.writeTo(stream);
         stream.write(0);
@@ -313,6 +317,14 @@ public final class SurfaceTile extends TileModelView {
     }
 
     static final class Stream extends ByteArrayOutputStream {
+        // Different sections have very different symbol distributions. Let deflate
+        // start a new coding block without discarding the sliding dictionary.
+        void finishSection(OutputStream out) throws IOException {
+            writeTo(out);
+            if (size() >= 512) out.flush();
+            reset();
+        }
+
         void varInt(int value) {
             while ((value & ~127) != 0) {
                 write(value | 128);
