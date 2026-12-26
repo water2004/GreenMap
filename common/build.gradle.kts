@@ -46,7 +46,7 @@ tasks.register("zipWebapp", type = Zip::class) {
 
     filesMatching(listOf(
         "index.html",
-    )) { expand(properties) }
+    )) { expand(replacements) }
 }
 
 tasks.processResources {

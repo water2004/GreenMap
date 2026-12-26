@@ -30,15 +30,17 @@ tasks.register("zipResourceExtensions", type = Zip::class) {
 
 tasks.processResources {
     dependsOn("zipResourceExtensions")
+    val buildInfo = mapOf(
+        "version" to project.version,
+        "gitHash" to gitHash() + if (gitClean()) "" else " (dirty)",
+    )
+    inputs.properties(buildInfo)
 
     from("src/main/resources") {
         include("de/bluecolored/bluemap/version.json")
         duplicatesStrategy = DuplicatesStrategy.INCLUDE
 
-        expand (
-            "version" to project.version,
-            "gitHash" to gitHash() + if (gitClean()) "" else " (dirty)",
-        )
+        expand(buildInfo)
     }
 }
 
