@@ -17,8 +17,7 @@ dependencies {
 }
 
 node {
-    version = "26.13.1"
-    download = true
+    download = false
     nodeProjectDir = file("webapp/")
     npmInstallCommand = "ci"
 }
@@ -27,7 +26,7 @@ tasks.register("buildWebapp", type = NpmTask::class) {
     dependsOn ("npmInstall")
     args = listOf("run", "build")
 
-    inputs.dir("webapp/")
+    inputs.files(fileTree("webapp/") { exclude("node_modules/**", "dist/**") })
     outputs.dir("webapp/dist/")
 }
 

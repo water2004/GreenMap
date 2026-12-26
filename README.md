@@ -1,69 +1,29 @@
-[![title-banner](https://bluecolored.de/paste/BluemapBanner.png)](https://bluemap.bluecolored.de/)
+# GreenMap
 
-<div align="center">
+GreenMap 是 [BlueMap](https://github.com/BlueMap-Minecraft/BlueMap) 的 Fabric 分支。它保留 BlueMap 的模组 ID、配置目录、命令、标记、远景图和网页交互，近景改用按区块组织的紧凑表面数据。格式和复测步骤见 [GMC v1](docs/surface-tiles.md)。
 
-create **3D**-maps of your Minecraft worlds and display them in your browser  
-**>> [DEMO MAP](https://bluecolored.de/bluemap) <<**
+| 分支 | Minecraft | 运行环境 |
+| --- | --- | --- |
+| `master` | 26.4 | Java 25、Fabric Loader 0.20.1 或以上、对应版本 Fabric API |
+| `mc-1.21.1` | 1.21.1 | Java 21、Fabric Loader 0.17.2 或以上、对应版本 Fabric API |
 
+## 从 BlueMap 切换
 
-[![GitHub issues](https://img.shields.io/github/issues-raw/BlueMap-Minecraft/BlueMap)](https://github.com/orgs/BlueMap-Minecraft/projects/2)
-[![GitHub all releases](https://img.shields.io/github/downloads/BlueMap-Minecraft/BlueMap/total)](https://github.com/BlueMap-Minecraft/BlueMap/releases)
-[![GitHub release (latest by date)](https://img.shields.io/github/v/release/BlueMap-Minecraft/BlueMap)](https://github.com/BlueMap-Minecraft/BlueMap/releases/latest)
-[![Discord](https://img.shields.io/discord/665868367416131594?label=discord)](https://discord.gg/zmkyJa3)
+停服后把 `mods` 中的 BlueMap JAR 换成对应版本的 GreenMap JAR，保留原配置和世界存档，再按原方式启动。两者共用 `bluemap` 模组 ID，只放一个。无新增运行时配置。首次安装仍按 BlueMap 的原版资源下载授权流程操作。模组不会内置 Minecraft 客户端或原版材质。
 
-</div>
+启动时，启用了网页生成的实例会更新网页资源，并把旧入口备份为 `index.html.before-greenmap`。独立部署在其他机器上的静态站点需要同步新网页。新渲染记录会触发后台重建，未完成的区域可能暂时没有近景。原世界不受影响。文件存储在新切片成功写入后清除对应的旧网格文件，数据库存储覆盖同坐标记录。回退到上游版本前，请恢复原网页和地图缓存备份，或用上游重新生成。
 
-<br>
-<br>
+## 构建
 
-## What is BlueMap
-BlueMap is a program that reads your Minecraft world files and generates not only a map, but also 3D-models of the whole surface.
-With the web-app you then can look at those in your browser and basically view the world as if you were ingame! 
-Or just look at it from far away to get an overview.
+克隆时使用 `git clone --recursive https://github.com/water2004/GreenMap.git`，或在已有仓库运行 `git submodule update --init --recursive`。使用对应 JDK 和 Node.js 24。
 
-[![screenshot](https://bluecolored.de/paste/BlueMapScreenshot.jpg?2)](https://bluecolored.de/bluemap)
+```sh
+./gradlew spotlessCheck test :fabric:release
+node --test common/webapp/test/surface.test.mjs
+```
 
-BlueMap comes as a Spigot/Paper or Sponge Plugin, as a Fabric or Forge-Mod and you can also use BlueMap without any Server
-from the Command-Line as a standalone tool.
+安装包在 `build/release/`。单独导出网站可运行 `./gradlew :common:release`。
 
-If installed as a Plugin/Mod, BlueMap **renders asynchronously** to your MinecraftServer-Thread. 
-This means at no time it will block your server-thread directly. 
-So as long as your CPU is not fully utilized, your server should not be slowed down while BlueMap is rendering.
+## 致谢与许可
 
-
-## Using BlueMap
-You can download BlueMap from [here](https://github.com/BlueMap-Minecraft/BlueMap/releases).  
-Read the [installation instructions](https://bluemap.bluecolored.de/wiki/getting-started/Installation.html) to get started!
-
-Here you can see how many servers are using BlueMap:
-
-[![BlueMap Graph](https://metrics.bluecolored.de/bluemap/graph.php?1)](https://metrics.bluecolored.de/)
-
-## Development
-### Clone
-If you have git installed, simply use the command `git clone --recursive https://github.com/BlueMap-Minecraft/BlueMap.git` to clone BlueMap.
-
-### Build
-In order to build BlueMap you simply need to run the `./gradlew release` command in BlueMap's root directory.
-You can find the compiled JAR files in `./build/release`.
-
-### Issues
-You found a bug, have another issue?  
-First, make sure it's not on your end, if you are unsure you can always ask about it in our [Discord](https://bluecolo.red/map-discord).  
-If you are sure it's a bug on BlueMap's end, you can create an issue [here](https://github.com/BlueMap-Minecraft/BlueMap/issues).
-Make sure to follow the [contributing guidelines](.github/CONTRIBUTING.md) when creating an issue.
-
-### Contributing
-See the [contributing guidelines](.github/CONTRIBUTING.md).
-
-## Links
-**TODO-List:** https://github.com/orgs/BlueMap-Minecraft/projects/2  
-**Wiki:** https://bluecolo.red/map-wiki  
-**Discord:** https://bluecolo.red/map-discord  
-**Reddit:** https://www.reddit.com/r/BlueMap  
-
----
-
-[![JetBrainsLogo](https://bluemap.bluecolored.de/assets/jetbrains.svg)](https://www.jetbrains.com/?from=BlueMap)<br>
-<br>
-Special thanks to [JetBrains](https://www.jetbrains.com/?from=BlueMap) for giving out an OpenSource-Licence for BlueMap development!
+项目基于 BlueMap，保留原作者及贡献者的 MIT 许可。详见 [许可证](LICENSE) 和 [上游文档](https://bluemap.bluecolored.de/wiki/)。

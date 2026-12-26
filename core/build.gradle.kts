@@ -46,6 +46,15 @@ tasks.getByName("sourcesJar") {
     dependsOn("zipResourceExtensions")
 }
 
+tasks.test {
+    // Include the optional vanilla comparison in Gradle's up-to-date checks.
+    providers.environmentVariable("MINECRAFT_CLIENT_JAR").orNull?.let {
+        inputs.file(it)
+        inputs.dir("src/main/resourceExtensions")
+    }
+    outputs.dir(layout.buildDirectory.dir("surface-test"))
+}
+
 publishing {
     publications {
         create<MavenPublication>("maven") {

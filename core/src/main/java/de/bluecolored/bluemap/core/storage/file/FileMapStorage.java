@@ -28,6 +28,7 @@ import com.github.benmanes.caffeine.cache.LoadingCache;
 import de.bluecolored.bluemap.core.storage.GridStorage;
 import de.bluecolored.bluemap.core.storage.ItemStorage;
 import de.bluecolored.bluemap.core.storage.MapStorage;
+import de.bluecolored.bluemap.core.storage.OutputStreamAction;
 import de.bluecolored.bluemap.core.storage.compression.Compression;
 import de.bluecolored.bluemap.core.util.Caches;
 import de.bluecolored.bluemap.core.util.DeletingPathVisitor;
@@ -44,7 +45,7 @@ import java.util.stream.Stream;
 public class FileMapStorage implements MapStorage {
 
     private static final String TILES_PATH = "tiles";
-    private static final String RENDER_STATE_PATH = "rstate";
+    private static final String RENDER_STATE_PATH = "rstate/gmc1";
     private static final String LIVE_PATH = "live";
 
     private final Path root;
@@ -62,12 +63,18 @@ public class FileMapStorage implements MapStorage {
         this.compression = compression;
         this.atomic = atomic;
 
-        this.hiresGridStorage = new FileGridStorage(
-                root.resolve(TILES_PATH).resolve("0"),
-                ".prbm" + compression.getFileSuffix(),
-                compression,
-                atomic
-        );
+        Path hires = root.resolve(TILES_PATH).resolve("0");
+        this.hiresGridStorage = new FileGridStorage(hires, ".gmc" + compression.getFileSuffix(), compression, atomic) {
+            private final FileGridStorage previous = new FileGridStorage(
+                    hires, ".prbm" + compression.getFileSuffix(), compression, atomic);
+
+            @Override
+            public <T extends Throwable> void write(int x, int z, OutputStreamAction<T> action) throws T, IOException {
+                super.write(x, z, action);
+                // Reclaim only the matching generated mesh, after the replacement was committed.
+                previous.delete(x, z);
+            }
+        };
 
         this.lowresGridStorages = Caches.build(lod -> new FileGridStorage(
                 root.resolve(TILES_PATH).resolve(String.valueOf(lod)),

@@ -41,6 +41,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.*;
+import java.util.zip.ZipInputStream;
 
 public class WebFilesManager {
 
@@ -103,17 +104,43 @@ public class WebFilesManager {
                 .forEach(this.settings.maps::add);
     }
 
-    public boolean filesNeedUpdate() {
-        return !Files.exists(webRoot.resolve("index.html"));
+    public boolean filesNeedUpdate() throws IOException {
+        Path index = webRoot.resolve("index.html");
+        if (!Files.exists(index)) return true;
+        String html = Files.readString(index);
+        return !html.contains("name=\"greenmap-surface\" content=\"gmc1\"")
+                || !html.contains("name=\"version\" content=\"" + BlueMap.VERSION + "\"");
     }
 
     public void updateFiles() throws IOException {
         URL zippedWebapp = getClass().getResource("/de/bluecolored/bluemap/webapp.zip");
         if (zippedWebapp == null) throw new IOException("Failed to open bundled webapp.");
 
-        // extract zip to webroot
         Files.createDirectories(webRoot);
-        FileHelper.extractZipFile(zippedWebapp, webRoot, StandardCopyOption.REPLACE_EXISTING);
+        Path index = webRoot.resolve("index.html");
+        if (!Files.exists(index)) {
+            FileHelper.extractZipFile(zippedWebapp, webRoot, StandardCopyOption.REPLACE_EXISTING);
+            return;
+        }
+
+        // Install the matching viewer without replacing a customized SQL bridge,
+        // translations, scripts or map data. Publish the new index last.
+        byte[] html = null;
+        try (ZipInputStream zip = new ZipInputStream(zippedWebapp.openStream())) {
+            for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
+                if (entry.isDirectory()) continue;
+                if (entry.getName().equals("index.html")) html = zip.readAllBytes();
+                if (!entry.getName().startsWith("assets/")) continue;
+                Path target = webRoot.resolve(entry.getName()).normalize();
+                if (!target.startsWith(webRoot.resolve("assets").normalize())) throw new IOException("Invalid asset path");
+                Files.createDirectories(target.getParent());
+                Files.copy(zip, target, StandardCopyOption.REPLACE_EXISTING);
+            }
+        }
+        if (html == null) throw new IOException("Bundled webapp is missing index.html");
+        Path backup = webRoot.resolve("index.html.before-greenmap");
+        if (!Files.exists(backup)) Files.copy(index, backup);
+        Files.write(index, html);
     }
 
     @SuppressWarnings({"FieldMayBeFinal", "FieldCanBeLocal", "unused", "MismatchedQueryAndUpdateOfCollection"})

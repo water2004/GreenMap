@@ -10,7 +10,7 @@
   ],
   "contact": {
     "homepage": "https://github.com/BlueMap-Minecraft",
-    "sources": "https://github.com/BlueMap-Minecraft/BlueMap"
+    "sources": "https://github.com/water2004/GreenMap"
   },
   "license": "MIT",
   "icon": "assets/bluemap/icon.png",
@@ -24,9 +24,9 @@
 
   "depends": {
     "java": ">=${java_version}",
-    "minecraft": "*",
+    "minecraft": "26.4",
     "fabricloader": ">=${fabric_loader_version}",
-    "fabric-api-base": "*"
+    "fabric-api": "*"
   },
 
   "suggests": {}

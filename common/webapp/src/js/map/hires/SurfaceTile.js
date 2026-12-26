@@ -1,0 +1,283 @@
+/*
+ * This file is part of BlueMap, licensed under the MIT License (MIT).
+ *
+ * Copyright (c) Blue (Lukas Rieger) <https://bluecolored.de>
+ * Copyright (c) contributors
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+ * THE SOFTWARE.
+ */
+import {BufferAttribute, BufferGeometry} from "three";
+
+const MAX_TRIANGLES = 1000000;
+const utf8 = new TextDecoder();
+
+function check(ok) {
+    if (!ok) throw new Error("Invalid GMC surface tile");
+}
+
+class Reader {
+    constructor(buffer, offset) {
+        this.view = new DataView(buffer, offset);
+        this.pos = 0;
+    }
+
+    int() {
+        const n = this.view.getInt32(this.pos);
+        this.pos += 4;
+        return n;
+    }
+
+    uint(max = 0xffffffff) {
+        let n = 0;
+        for (let shift = 0; shift <= 28; shift += 7) {
+            const b = this.view.getUint8(this.pos++);
+            n += (b & 127) * 2 ** shift;
+            if (b < 128) {
+                check(n <= max);
+                return n;
+            }
+        }
+        throw new Error("Invalid GMC varint");
+    }
+
+    bytes(length) {
+        const data = new Uint8Array(this.view.buffer, this.view.byteOffset + this.pos, length);
+        this.pos += length;
+        return data;
+    }
+
+    value() {
+        const n = this.view.getUint8(this.pos++);
+        if (n !== 255) return (n - 64) / 16;
+        const f = this.view.getFloat32(this.pos);
+        this.pos += 4;
+        check(Number.isFinite(f));
+        return f;
+    }
+}
+
+// Same low 24 bits and float rounding as ResourceModelRenderer.hashToFloat.
+function plantOffset(x, z, seed) {
+    const h = Math.imul(x, 73428767) ^ Math.imul(z, 4382893) ^ Math.imul(seed, 457);
+    return Math.fround(((Math.imul(h, h + 456149) & 0xffffff) / 0x1000000 - 0.5) * 0.75);
+}
+
+// Each BlueMap tile intersects several 16x16 chunks. Merge their column
+// directories in the renderer's original x,z order for transparent materials.
+function readBlocks(input, total, shapes) {
+    const chunks = [], columns = [];
+    let blocks = 0;
+    for (let n = input.uint(total); n > 0; n--) {
+        const chunk = {x: input.int(), z: input.int(), size: 0, nbt: new Map()};
+        for (let c = 0; c < 256; c++) {
+            const count = input.uint(total - blocks);
+            if (count === 0) continue;
+            const x = chunk.x * 16 + (c >> 4), z = chunk.z * 16 + (c & 15);
+            columns.push({chunk, x, z, count, start: chunk.size});
+            chunk.size += count;
+            blocks += count;
+        }
+        check(chunk.size > 0);
+        chunk.coords = new Int32Array(chunk.size * 3);
+        chunk.states = new Uint32Array(chunk.size);
+        chunks.push(chunk);
+    }
+    columns.sort((a, b) => a.x - b.x || a.z - b.z);
+    const tags = new Map();
+    for (let n = input.uint(blocks); n > 0; n--) {
+        const block = input.uint(blocks - 1);
+        tags.set(block, input.bytes(input.uint()).slice());
+    }
+    let top = 0, block = 0;
+    for (const {chunk, x, z, count, start} of columns) {
+        const delta = input.uint();
+        top += (delta >>> 1) ^ -(delta & 1);
+        let y = top;
+        for (let i = start; i < start + count; i++, block++) {
+            if (i !== start) y -= input.uint() + 1;
+            chunk.coords[i * 3] = x;
+            chunk.coords[i * 3 + 1] = y;
+            chunk.coords[i * 3 + 2] = z;
+            if (tags.has(block)) chunk.nbt.set(i, tags.get(block));
+        }
+    }
+    const instances = new Uint32Array(blocks);
+    let remaining = total;
+    block = 0;
+    for (const {chunk, count, start} of columns) {
+        for (let i = start; i < start + count; i++) {
+            const id = input.uint(shapes.length - 1);
+            instances[block++] = id;
+            const shape = shapes[id];
+            remaining -= shape.ids.length;
+            check(remaining >= 0);
+            chunk.states[i] = shape.state;
+            shape.uses++;
+        }
+    }
+    return {chunks, columns, instances, remaining};
+}
+
+// PRBM uses normalized signed bytes and a single flat normal per triangle.
+function setNormal(position, normal, p) {
+    const f = Math.fround;
+    const ax = f(position[p + 3] - position[p]);
+    const ay = f(position[p + 4] - position[p + 1]);
+    const az = f(position[p + 5] - position[p + 2]);
+    const bx = f(position[p + 6] - position[p]);
+    const by = f(position[p + 7] - position[p + 1]);
+    const bz = f(position[p + 8] - position[p + 2]);
+    const x = f(f(ay * bz) - f(az * by));
+    const y = f(f(az * bx) - f(ax * bz));
+    const z = f(f(ax * by) - f(ay * bx));
+    const length = f(Math.sqrt(f(f(f(x * x) + f(y * y)) + f(z * z))));
+    for (let i = p; i < p + 9; i += 3) {
+        normal[i] = f(x / length) * 128 - 0.5;
+        normal[i + 1] = f(y / length) * 128 - 0.5;
+        normal[i + 2] = f(z / length) * 128 - 0.5;
+    }
+}
+
+/** Decode one hires response. Chunks intersecting a BlueMap tile share its model dictionary. */
+export function decodeSurfaceTile(buffer, offset = 0) {
+    const input = new Reader(buffer, offset);
+    check(input.int() === 0x474d4301);
+    const originX = input.int(), originZ = input.int();
+    const total = input.uint(MAX_TRIANGLES);
+    check(total <= input.view.byteLength);
+    const palette = [];
+    for (let n = input.uint(total); n > 0; n--) {
+        palette.push(utf8.decode(input.bytes(input.uint())));
+    }
+    const templates = [];
+    const materials = new Map();
+    for (let n = input.uint(total); n > 0; n--) {
+        const flags = input.uint(0x7fffffff);
+        const id = flags >>> 1;
+        if (!materials.has(id)) materials.set(id, {id, count: 0, cursor: 0});
+        const rgb = input.bytes(3);
+        const values = new Float32Array(15);
+        for (let j = 0; j < 15; j++) values[j] = input.value();
+        templates.push({material: materials.get(id), random: flags & 1, values, rgb});
+    }
+    let budget = total;
+    const readIds = count => {
+        const ids = new Uint32Array(count);
+        for (let j = 0; j < count; j++) ids[j] = input.uint(templates.length - 1);
+        return ids;
+    };
+    const shapes = [];
+    for (let n = input.uint(total); n > 0; n--) {
+        const state = input.uint(palette.length - 1);
+        const flags = input.uint(budget * 2 + 1);
+        const size = flags >>> 1;
+        check(size > 0 && (flags & 3) !== 3);
+        budget -= size;
+        shapes.push({state, ids: readIds(size), paired: flags & 1, uses: 0});
+    }
+    const {chunks, columns, instances, remaining} = readBlocks(input, total, shapes);
+    check(input.uint(total) === remaining);
+    const extra = {ids: readIds(remaining), paired: false, uses: 1};
+
+    // Count by material once per distinct model, then fill contiguous draw groups.
+    let paired = 0;
+    for (const shape of [...shapes, extra]) {
+        for (const id of shape.ids) templates[id].material.count += shape.uses * 3;
+        if (shape.paired) paired += shape.ids.length / 2 * shape.uses;
+    }
+    const light = input.bytes(total - paired);
+    const occlusion = input.bytes(total * 3 - paired * 5);
+    const geometry = new BufferGeometry();
+    geometry.userData.surface = {palette, chunks};
+    let start = 0;
+    for (const material of [...materials.values()].sort((a, b) => a.id - b.id)) {
+        material.cursor = start;
+        geometry.addGroup(start, material.count, material.id);
+        start += material.count;
+    }
+    const position = new Float32Array(total * 9), uv = new Float32Array(total * 6);
+    const normal = new Int8Array(total * 9), color = new Uint8Array(total * 9);
+    const ao = new Uint8Array(total * 3);
+    const sunlight = new Int8Array(total * 3), blocklight = new Int8Array(total * 3);
+
+    let face = 0, li = 0, ai = 0;
+    let nextTint = input.uint(total) - 1;
+    const draw = (shape, x, y, z) => {
+        let brightness, corners;
+        for (let i = 0; i < shape.ids.length; i++, face++) {
+            const template = templates[shape.ids[i]];
+            const {material, random, values} = template;
+            const dx = random ? plantOffset(x + originX, z + originZ, 123984) : 0;
+            const dz = random ? plantOffset(x + originX, z + originZ, 345542) : 0;
+            const start = material.cursor;
+            material.cursor += 3;
+            let rgb = template.rgb;
+            if (face === nextTint) {
+                rgb = input.bytes(3);
+                const delta = input.uint(total - face - 1);
+                nextTint = delta === 0 ? -1 : face + delta;
+            }
+            if (shape.paired) {
+                if ((i & 1) === 0) {
+                    brightness = light[li++];
+                    corners = occlusion[ai++];
+                }
+                // Triangles ABC, ACD share four two-bit corner values.
+                ao[start] = (corners & 192) + 63;
+                ao[start + 1] = ((corners << ((i & 1) ? 4 : 2)) & 192) + 63;
+                ao[start + 2] = ((corners << ((i & 1) ? 6 : 4)) & 192) + 63;
+            } else {
+                brightness = light[li++];
+                ao[start] = occlusion[ai++];
+                ao[start + 1] = occlusion[ai++];
+                ao[start + 2] = occlusion[ai++];
+            }
+            for (let j = 0; j < 3; j++) {
+                const v = start + j, p = v * 3;
+                position[p] = x + Math.fround(values[j * 3] + dx);
+                position[p + 1] = y + values[j * 3 + 1];
+                position[p + 2] = z + Math.fround(values[j * 3 + 2] + dz);
+                uv[v * 2] = values[9 + j * 2];
+                uv[v * 2 + 1] = values[10 + j * 2];
+                color[p] = rgb[0];
+                color[p + 1] = rgb[1];
+                color[p + 2] = rgb[2];
+                sunlight[v] = brightness >>> 4;
+                blocklight[v] = brightness & 15;
+            }
+            setNormal(position, normal, start * 3);
+        }
+    };
+    let index = 0;
+    for (const {chunk, count, start, x, z} of columns) {
+        for (let b = start; b < start + count; b++) {
+            draw(shapes[instances[index++]], x - originX, chunk.coords[b * 3 + 1], z - originZ);
+        }
+    }
+    draw(extra, 0, 0, 0);
+    check(input.pos === input.view.byteLength && nextTint === -1);
+    geometry.setAttribute("position", new BufferAttribute(position, 3));
+    geometry.setAttribute("normal", new BufferAttribute(normal, 3, true));
+    geometry.setAttribute("color", new BufferAttribute(color, 3, true));
+    geometry.setAttribute("uv", new BufferAttribute(uv, 2));
+    geometry.setAttribute("ao", new BufferAttribute(ao, 1, true));
+    geometry.setAttribute("blocklight", new BufferAttribute(blocklight, 1));
+    geometry.setAttribute("sunlight", new BufferAttribute(sunlight, 1));
+    return geometry;
+}

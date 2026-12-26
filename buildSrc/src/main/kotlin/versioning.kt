@@ -8,14 +8,15 @@ fun Project.gitHash(): String {
 }
 
 fun Project.gitClean(): Boolean {
-    if (runCommand("git update-index --refresh", "NOT-CLEAN").equals("NOT-CLEAN")) return false;
-    return runCommand("git diff-index HEAD --", "NOT-CLEAN").isEmpty();
+    // Avoid filling the subprocess pipe with a large list of changed files.
+    return runCommand("git diff --quiet HEAD --", "NOT-CLEAN").isEmpty()
 }
 
 fun Project.gitVersion(): String {
     val lastTag = if (runCommand("git tag", "").isEmpty()) "" else runCommand("git describe --tags --abbrev=0", "")
     val lastVersion = if (lastTag.isEmpty()) "0.0" else lastTag.substring(1) // remove the leading 'v'
-    val commits = runCommand("git rev-list --count $lastTag..HEAD", "0")
+    val range = if (lastTag.isEmpty()) "HEAD" else "$lastTag..HEAD"
+    val commits = runCommand("git rev-list --count $range", "0")
     val branch = runCommand("git branch --show-current", "master")
     val gitVersion = lastVersion +
             (if (branch == "master" || branch.isEmpty()) "" else "-${branch.replace('/', '.')}") +

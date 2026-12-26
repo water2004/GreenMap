@@ -64,6 +64,7 @@ public class SkullBlockEntity extends MCABlockEntity {
         @Nullable String signature;
 
         private Property(Map<String, Object> data) {
+            this.name = (String) data.get("name");
             this.signature = (String) data.get("signature");
             this.value = (String) data.getOrDefault("value", "");
         }

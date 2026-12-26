@@ -59,10 +59,10 @@ public class SignBlockEntity extends MCABlockEntity {
 
         @NBTName("GlowingText") boolean hasGlowingText;
         @NBTName("Color") String color = "black";
-        @NBTName("Text1") String text1;
-        @NBTName("Text2") String text2;
-        @NBTName("Text3") String text3;
-        @NBTName("Text4") String text4;
+        @NBTName("Text1") String text1 = "";
+        @NBTName("Text2") String text2 = "";
+        @NBTName("Text3") String text3 = "";
+        @NBTName("Text4") String text4 = "";
 
         @Override
         public TextData getFrontText() {

@@ -23,8 +23,8 @@
  * THE SOFTWARE.
  */
 import {pathFromCoords} from "../util/Utils";
-import {BufferGeometryLoader, Mesh, Material} from "three";
-import {PRBMLoader} from "./hires/PRBMLoader";
+import {Mesh, Material} from "three";
+import {decodeSurfaceTile} from "./hires/SurfaceTile.js";
 import {RevalidatingFileLoader} from "../util/RevalidatingFileLoader";
 
 export class TileLoader {
@@ -58,11 +58,10 @@ export class TileLoader {
         this.fileLoader.setClientDecompression(clientDecompression);
         this.clientDecompression = clientDecompression;
 
-        this.bufferGeometryLoader = new PRBMLoader();
     }
 
     load = (tileX, tileZ, cancelCheck = () => false, force = false) => {
-        let tileUrl = this.tilePath + pathFromCoords(tileX, tileZ) + '.prbm';
+        let tileUrl = this.tilePath + pathFromCoords(tileX, tileZ) + '.gmc';
         if (this.clientDecompression) {
             tileUrl += '.gz';
         }
@@ -84,7 +83,7 @@ export class TileLoader {
                             return;
                         }
 
-                        let geometry = this.bufferGeometryLoader.parse(data);
+                        let geometry = decodeSurfaceTile(data);
 
                         let object = new Mesh(geometry, this.material);
 

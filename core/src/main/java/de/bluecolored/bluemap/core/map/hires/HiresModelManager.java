@@ -37,7 +37,6 @@ import de.bluecolored.bluemap.core.world.World;
 import lombok.Getter;
 
 import java.io.IOException;
-import java.io.OutputStream;
 import java.util.Collection;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -47,6 +46,7 @@ public class HiresModelManager {
 
     private final World world;
     private final GridStorage storage;
+    private final boolean ambient;
     private final ThreadLocal<Collection<RenderPass>> renderPasses;
     private final List<Consumer<Vector2i>> tileUpdateListeners = new CopyOnWriteArrayList<>();
 
@@ -56,6 +56,7 @@ public class HiresModelManager {
     public HiresModelManager(World world, GridStorage storage, ResourcePack resourcePack, TextureGallery textureGallery, RenderSettings renderSettings, Grid tileGrid) {
         this.world = world;
         this.storage = storage;
+        this.ambient = renderSettings.getAmbientLight() > 0;
         this.tileGrid = tileGrid;
 
         Collection<RenderPassType> renderPassTypes = List.copyOf(RenderPassType.REGISTRY.values());
@@ -75,21 +76,19 @@ public class HiresModelManager {
 
         if (save) {
             ArrayTileModel model = ArrayTileModel.instancePool().claimInstance();
-            TileModelView modelView = new TileModelView(model);
+            SurfaceTile modelView = new SurfaceTile(model, modelAnchor.getX(), modelAnchor.getZ(), ambient);
 
             try {
                 for (RenderPass renderPass : renderPasses.get()) {
                     renderPass.render(world, modelMin, modelMax, modelAnchor, modelView.initialize(), tileMetaConsumer);
                 }
+                save(modelView, tile);
             } catch (MaxCapacityReachedException ex) {
                 Logger.global.noFloodWarning("max-capacity-reached",
                         "One or more map-tiles are too complex to be completed (@~ %s to %s): %s".formatted(modelMin, modelMax, ex));
+            } finally {
+                ArrayTileModel.instancePool().recycleInstance(model);
             }
-
-            model.sort();
-            save(model, tile);
-
-            ArrayTileModel.instancePool().recycleInstance(model);
         } else {
             TileModelView modelView = new TileModelView(VoidTileModel.INSTANCE);
             for (RenderPass renderPass : renderPasses.get()) {
@@ -124,13 +123,9 @@ public class HiresModelManager {
         tileUpdateListeners.remove(listener);
     }
 
-    private void save(final ArrayTileModel model, Vector2i tile) {
+    private void save(SurfaceTile model, Vector2i tile) {
         try {
-            storage.write(tile.getX(), tile.getY(), (OutputStream out) -> {
-                try (PRBMWriter modelWriter = new PRBMWriter(out)) {
-                    modelWriter.write(model);
-                }
-            });
+            storage.write(tile.getX(), tile.getY(), model::write);
         } catch (IOException e){
             Logger.global.logError("Failed to save hires model: " + tile, e);
             return;

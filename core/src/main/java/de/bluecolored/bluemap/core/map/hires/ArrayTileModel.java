@@ -35,7 +35,7 @@ import java.time.Instant;
 
 public class ArrayTileModel implements TileModel {
     private static final float GROW_MULTIPLIER = 1.5f;
-    private static final int MAX_CAPACITY = 1000000;
+    static final int MAX_CAPACITY = 1000000;
 
     private static final float SHRINK_MULTIPLIER = 1 / GROW_MULTIPLIER;
     private static final Duration SHRINK_TIME = Duration.ofMinutes(1);

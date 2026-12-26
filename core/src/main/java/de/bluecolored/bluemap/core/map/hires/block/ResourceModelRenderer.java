@@ -30,6 +30,7 @@ import com.flowpowered.math.vector.Vector3i;
 import com.flowpowered.math.vector.Vector4f;
 import de.bluecolored.bluemap.core.map.TextureGallery;
 import de.bluecolored.bluemap.core.map.hires.RenderSettings;
+import de.bluecolored.bluemap.core.map.hires.SurfaceTile;
 import de.bluecolored.bluemap.core.map.hires.TileModel;
 import de.bluecolored.bluemap.core.map.hires.TileModelView;
 import de.bluecolored.bluemap.core.map.hires.block.color.BlockColorCalculator;
@@ -131,7 +132,11 @@ public class ResourceModelRenderer implements BlockRenderer {
             blockModel.transform(variant.getTransformMatrix());
 
         //random offset
-        if (block.getProperties().isRandomOffset()){
+        if (block.getProperties().isRandomOffset()) {
+            if (blockModel instanceof SurfaceTile surface) {
+                surface.markRandomOffset();
+                return;
+            }
             float dx = (hashToFloat(block.getX(), block.getZ(), 123984) - 0.5f) * 0.75f;
             float dz = (hashToFloat(block.getX(), block.getZ(), 345542) - 0.5f) * 0.75f;
             blockModel.translate(dx, 0, dz);

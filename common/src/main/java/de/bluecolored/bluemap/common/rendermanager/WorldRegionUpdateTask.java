@@ -97,8 +97,9 @@ public final class WorldRegionUpdateTask implements MapRenderTask, SerializableR
         this.chunkMin = regionGrid.getCellMin(regionPos, chunkGrid);
         this.chunkMax = regionGrid.getCellMax(regionPos, chunkGrid);
         this.chunksSize = chunkMax.sub(chunkMin).add(1, 1);
-        this.tileMin = regionGrid.getCellMin(regionPos, tileGrid);
-        this.tileMax = regionGrid.getCellMax(regionPos, tileGrid);
+        // A changed edge block also affects culling and lighting across the region boundary.
+        this.tileMin = tileGrid.getCell(regionGrid.getCellMin(regionPos).sub(1, 1));
+        this.tileMax = tileGrid.getCell(regionGrid.getCellMax(regionPos).add(1, 1));
         this.tileSize = tileMax.sub(tileMin).add(1, 1);
 
         // load chunk-hash array
@@ -308,10 +309,10 @@ public final class WorldRegionUpdateTask implements MapRenderTask, SerializableR
     }
 
     private boolean checkChunksHaveChanges(Vector2i tile) {
-        int     minX = tileGrid.getCellMinX(tile.getX(), chunkGrid),
-                maxX = tileGrid.getCellMaxX(tile.getX(), chunkGrid),
-                minZ = tileGrid.getCellMinY(tile.getY(), chunkGrid),
-                maxZ = tileGrid.getCellMaxY(tile.getY(), chunkGrid);
+        int     minX = chunkGrid.getCellX(tileGrid.getCellMinX(tile.getX()) - 1),
+                maxX = chunkGrid.getCellX(tileGrid.getCellMaxX(tile.getX()) + 1),
+                minZ = chunkGrid.getCellY(tileGrid.getCellMinY(tile.getY()) - 1),
+                maxZ = chunkGrid.getCellY(tileGrid.getCellMaxY(tile.getY()) + 1);
 
         for (int chunkX = minX; chunkX <= maxX; chunkX++) {
             for (int chunkZ = minZ; chunkZ <= maxZ; chunkZ++) {
